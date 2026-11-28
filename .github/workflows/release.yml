@@ -7,8 +7,16 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # sudo 会重置环境：集成测试脚本通过这里找到 cargo 工具链（与 ci.yml 一致）
+  CARGO: /home/runner/.cargo/bin/cargo
+  CARGO_HOME: /home/runner/.cargo
+  RUSTUP_HOME: /home/runner/.rustup
+  XUANARMOR_EBPF_TOOLCHAIN: nightly-2026-07-31
 
 jobs:
+  # 审阅问题 P1-13：发布流程原先没有任何测试门禁，tag 一推就把未经测试的二进制
+  # 直接发布；工具链用 @v1 且与 ci.yml 不一致；构建依赖还缺 libelf-dev。
+  # 现在发布前必须通过：fmt / clippy / 单测 / 控制台构建一致性 / netns 集成测试。
   build-and-release:
     runs-on: ubuntu-latest
     permissions:
@@ -16,25 +24,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust nightly (for eBPF build-std)
-        uses: dtolnay/rust-toolchain@v1
+      - name: Install Rust stable + musl target
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: nightly-2026-07-31
+          targets: x86_64-unknown-linux-musl
+          components: rustfmt, clippy
+
+      - name: Install Rust nightly (for eBPF build-std)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
           components: rust-src
 
-      - name: Install Rust stable + musl target
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: stable
-          targets: x86_64-unknown-linux-musl
+      - name: Pin tested eBPF nightly (LLVM/verifier compatible)
+        run: rustup toolchain install nightly-2026-07-31 --profile minimal --component rust-src
 
-      - name: Install build dependencies
+      - name: Install build and test dependencies
         # musl-tools: ring 等 C 依赖在 musl target 下需要 x86_64-linux-musl-gcc
-        run: sudo apt-get update && sudo apt-get install -y llvm clang musl-tools zstd
+        # libelf-dev 之前漏装，bpf-linker 在部分 runner 上会因缺少 elf.h 失败
+        # hping3/netcat/tcpdump/jq/bc: netns 集成测试依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm clang libelf-dev musl-tools zstd \
+            hping3 netcat-traditional tcpdump jq bc
+          sudo ln -sf /usr/bin/musl-gcc /usr/local/bin/x86_64-linux-musl-gcc
 
       - name: Install bpf-linker (pinned 0.10.4 prebuilt)
         run: |
-          curl -fL -o /tmp/bpf-linker.tar.zst https://github.com/aya-rs/bpf-linker/releases/download/v0.10.4/bpf-linker-x86_64-unknown-linux-musl.tar.zst
+          curl -fsSL -o /tmp/bpf-linker.tar.zst https://github.com/aya-rs/bpf-linker/releases/download/v0.10.4/bpf-linker-x86_64-unknown-linux-musl.tar.zst
           tar --zstd -xf /tmp/bpf-linker.tar.zst -C /tmp
           sudo install -m 0755 /tmp/bpf-linker /usr/local/bin/bpf-linker
           bpf-linker --version
@@ -42,7 +58,44 @@ jobs:
       - name: Build eBPF
         run: cargo +nightly-2026-07-31 build --package xuanarmor-ebpf --target bpfel-unknown-none -Z build-std=core --release
 
-      - name: Build userspace
+      # ─────────────────────────── 测试门禁 ───────────────────────────
+      - name: Check formatting
+        run: cargo +stable fmt --check
+
+      - name: Run clippy
+        run: cargo +stable clippy --workspace --exclude xuanarmor-ebpf -- -D warnings
+
+      - name: Run unit tests
+        run: cargo +stable test --workspace --exclude xuanarmor-ebpf
+
+      - name: Setup Node for console build check
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+
+      - name: Verify embedded console matches source
+        run: |
+          cd console && npm ci && npm run build
+          diff -q dist/index.html ../xuanarmor/web/app.html
+
+      - name: Build userspace for integration tests
+        run: cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
+
+      - name: Integration tests (netns + SYN proxy options)
+        env:
+          SKIP_BUILD: "1"
+          XUANARMOR_TEST_XDP_MODE: skb
+          XUANARMOR_EBPF_TOOLCHAIN: nightly-2026-07-31
+        run: |
+          sudo --preserve-env=SKIP_BUILD,XUANARMOR_TEST_XDP_MODE,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME \
+            bash tests/netns_test.sh
+          sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME \
+            bash tests/syn_proxy_options_test.sh
+
+      # ─────────────────────────── 产物构建 ───────────────────────────
+      - name: Build userspace release binaries
         run: |
           cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
           cargo build --package xuanarmor-hub --release

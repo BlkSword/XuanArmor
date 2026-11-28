@@ -86,7 +86,7 @@ packets: 200000, interval: u1
 - `TOP_ATTACKERS` 热榜：1/16 采样写入，单次补 16；
 - 黑名单命中的 DROP 不再写 RingBuf 事件（计数已由全局统计与 hit_count 覆盖）。
 
-优化后 netns 全部 12 项集成测试、57 项单元测试、eBPF/userspace clippy 均通过，
+优化后 netns 全部 12 项集成测试、90 项单元测试（v0.5.4 复核数量）、eBPF/userspace clippy 均通过，
 内核 7.0 verifier 仍可正常加载。
 
 ## 云内网极限测试（v0.4.6，2026-10）

@@ -75,7 +75,8 @@ CONFIG = {"version": "0.5.3", "interface": "eth0", "web_bind": "0.0.0.0:8720", "
           "audit_path": "/var/log/xuanarmor/audit.log", "audit_enabled": True,
           "rate_limit": {"enabled": True, "threshold": 200, "tick_ms": 100, "decay_num": 7, "decay_den": 8, "block_duration_s": 300},
           "port_rate_limit": {"enabled": True, "threshold": 2000, "tick_ms": 100}}
-HUB_STATUS = {"connected": True, "url": "wss://hub.xuanarmor.local:9930"}
+# configured/enabled 必须为真，否则 RulesView 不会拉取 /api/hub/proxy/nodes
+HUB_STATUS = {"configured": True, "enabled": True, "connected": True, "url": "wss://hub.xuanarmor.local:9930"}
 HUB_NODES = {"nodes": [{"node_name": "edge-api-01", "ip": "172.23.83.42", "version": "0.5.0", "status": "online", "policies": 18, "last_seen": "6s"}]}
 IP_DETAIL = {"ip": "203.0.113.9", "blacklisted": True, "hit_count": 9812443, "trust_score": 3, "trust_level": 3,
              "drop_count": 9812443, "pass_count": 12, "top_ports": [{"port": 80, "count": 9812443}],

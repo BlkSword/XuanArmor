@@ -523,17 +523,19 @@ Prometheus 指标。v0.5.0 新增：
 | 401 | 未携带/携带错误的 Token（`/login` 页面会重定向）。 |
 | 403 | 只读 Token 执行写操作；或命中封禁页。 |
 | 413 | 请求体超过上限（`PAYLOAD_TOO_LARGE`）。 |
-| 429 | 登录失败次数过多（`TOO_MANY_REQUESTS`）。 |
+| 429 | 触发限流：登录失败次数过多，或全局 API 令牌桶超限（v0.5.5 起按源 IP，默认 200 req/s、突发 400，响应带 `Retry-After: 1`；可用 `XUANARMOR_API_RATE_LIMIT=<req/s>` 调整，`0` 关闭）。 |
 | 500 | 内部错误；`PATCH /api/config` 的参数校验失败也走 500（沿用现有实现，便于前端统一处理）。 |
 
 ---
 
 ## Hub API（v0.4.2）
 
-Hub 独立运行在 `:9930`，所有接口都需要 `Authorization: Bearer <hub_token>`。
+Hub 独立运行在 `:9930`。除 `/health` 外，所有接口都需要 `Authorization: Bearer <hub_token>`。
 
 | 端点 | 方法 | 说明 |
 |---|---|---|
+| `/health` | GET | **无需认证**的存活检查，返回 `{"status":"ok","service":"xuanarmor-hub","version":"...","uptime_s":N}`（v0.5.5） |
+| `/api/v1/audit/verify` | GET | 校验 Hub 审计哈希链，返回 `{ok,enabled,checked,first_bad_seq,path}`（v0.5.5） |
 | `/api/v1/policies` | GET | 拉取增量策略（`since`、`limit`） |
 | `/api/v1/policies` | POST | 节点上报本地策略 |
 | `/api/v1/policies` | DELETE | 撤回共享策略（生成 tombstone） |
@@ -543,6 +545,13 @@ Hub 独立运行在 `:9930`，所有接口都需要 `Authorization: Bearer <hub_
 | `/api/v1/nodes` | GET | 在线节点列表 |
 | `/api/v1/nodes/heartbeat` | POST | 节点心跳 |
 | `/api/v1/stats` | GET | 全局聚合统计 |
+
+> **限流与审计（v0.5.5）**：Hub 的令牌桶按**认证身份**分桶（节点专属 Token → 节点名；
+> master Token → 客户端源 IP，仅在直连地址为回环时采信 `X-Forwarded-For`）。
+> 旧实现按请求体里的 `node_name` 分桶，master Token 下换个名字即可绕过限流；
+> 桶表现在带空闲淘汰与容量上限。策略推送/删除、规则包读写与认证失败都会写入
+> `--audit-log`（默认 `/var/lib/xuanarmor-hub/audit.log`，JSON Lines + SHA-256 哈希链），
+> `--no-audit` 可只保留 tracing。
 
 ### POST /api/v1/policies
 

@@ -57,29 +57,24 @@ check_code() { # $1=path $2=期望状态码
   [ "$code" = "$2" ] && ok "$1 → $2" || bad "$1 → code=$code 期望 $2"
 }
 
-echo "=== 3. 新版控制台资源 ==="
-check "/" "static/css/tokens.css" "index 引用新 CSS"
-if grep -q "__CONFIG_JSON__" /tmp/xuanarmor-resp 2>/dev/null; then :; fi
-code=$(curl -s -H "$AUTH" http://127.0.0.1:8720/)
-echo "$code" | grep -q "__CONFIG_JSON__" && bad "index 配置注入未完成（仍含占位符）" || ok "index 配置注入完成"
-echo "$code" | grep -q "static/js/main.js" && ok "index 引用 ES modules 入口" || bad "index 缺少 main.js"
-check "/static/css/tokens.css" "--bg-base" "tokens.css"
-check "/static/css/components.css" ".sidebar" "components.css"
-check "/static/css/components.css" ".kpi-card" "components.css"
-check "/static/css/pages.css" ".row-main" "pages.css"
-check "/static/js/main.js" "startRouter" "main.js"
-check "/static/js/api.js" "xuanarmor-token" "api.js"
-check "/static/js/pages/overview.js" "流量与拦截趋势" "overview.js"
-check "/static/js/pages/attacks.js" "attack-events" "attacks.js"
-check "/static/js/pages/audit.js" "audit" "audit.js"
-check "/static/js/pages/policy.js" "MODULE_PATCH_MAP" "policy.js"
-check "/static/js/pages/rules.js" "port-acl" "rules.js"
-check "/static/js/pages/security.js" "blacklist" "security.js"
-check "/static/js/pages/cluster.js" "hub/status" "cluster.js"
-check "/static/js/pages/settings.js" "reset-token" "settings.js"
-check "/static/js/ipdrawer.js" "ip-detail" "ipdrawer.js"
-check_code "/static/does-not-exist.js" "404"
-# 静态资源无需认证（loopback 之外也公开，与 echarts 一致）
+echo "=== 3. 内嵌单文件控制台（v0.4.7+ 架构）==="
+# 控制台从 v0.4.7 起是构建进二进制的单文件 HTML（console/dist/index.html →
+# xuanarmor/web/app.html），/static/css|js 资源已全部删除。
+# 旧断言逐条校验这些不存在的资源，无论服务是否正常都会 FAIL（审阅问题 P1-12），
+# 这里按当前架构重写。
+curl -s -H "$AUTH" -o /tmp/xuanarmor-index.html -w "%{http_code}" http://127.0.0.1:8720/ >/tmp/xuanarmor-code
+[ "$(cat /tmp/xuanarmor-code)" = "200" ] && ok "GET / -> 200" || bad "GET / -> $(cat /tmp/xuanarmor-code)"
+grep -qi "<!doctype html>" /tmp/xuanarmor-index.html && ok "控制台是 HTML 文档" || bad "控制台不是 HTML 文档"
+grep -q "XuanArmor" /tmp/xuanarmor-index.html && ok "控制台含品牌名" || bad "控制台缺品牌名"
+grep -q "__CONFIG_JSON__" /tmp/xuanarmor-index.html && bad "控制台仍含未替换占位符" || ok "控制台无未替换占位符"
+# 单文件产物必须内联前端 bundle：出现 API 路径说明 JS 已打包进 HTML。
+grep -q "/api/stats" /tmp/xuanarmor-index.html && ok "前端 bundle 已内联（含 API 路径）" || bad "前端 bundle 未内联"
+grep -q "static/js/main.js" /tmp/xuanarmor-index.html && bad "仍引用已删除的 /static 资源" || ok "无已删除的 /static 资源引用"
+
+echo "=== 3.1 认证 / 只读端点 / 未知路由 ==="
+curl -s -H "$AUTH" http://127.0.0.1:8720/api/auth/check | grep -q '"role":"admin"' && ok "auth/check 返回 admin" || bad "auth/check 异常"
+curl -s -H "$AUTH" http://127.0.0.1:8720/metrics | grep -q '^xuanarmor_dropped_total' && ok "metrics 暴露 xuanarmor_dropped_total" || bad "metrics 缺少计数器"
+check_code "/api/does-not-exist" "404"
 
 echo "=== 4. API 冒烟 ==="
 check "/api/stats" "total_packets" "统计快照"

@@ -562,6 +562,33 @@ fn check_tcp_drop(pc: &mut PacketCtx, syn_proxy_enabled: u8, port_rate_enabled: 
     if pc.project_flags & project_modules::SYN_FLOOD == 0 || pc.fragment {
         return NO_ACTION;
     }
+
+    // 协议 + 目的端口聚合限速：伪造源 IP 的 SYN Flood 无法触发 per-IP 计数，
+    // 端口维度不随源地址变化，是唯一兜底（v0.5.0）。
+    //
+    // 该检查必须放在 SYN Proxy 分支之前：IPv4 + syn_proxy 开启时，下面的分支
+    // 无论 handle_syn 是否挑战都会直接 return，若把端口限速放在分支之后，
+    // 伪造随机源 SYN（每源都低于挑战阈值 → handle_syn 返回 NO_ACTION）
+    // 永远走不到限速，v0.5.0 宣称的兜底实际失效（审阅问题 P0-1）。
+    if port_rate_enabled != 0 {
+        let key = PortRateKey {
+            protocol: pc.protocol,
+            dport: pc.dport.to_be(),
+            padding: 0,
+        };
+        if port_rate::check_port_rate(&key, pc.now_ns) {
+            pc.rule_id = rules::PORT_RATE;
+            unsafe {
+                with_stats(|s| {
+                    s.total_dropped += 1;
+                    s.port_rate_blocked += 1;
+                    inc_protocol_dropped(s, parser::IPPROTO_TCP);
+                });
+            }
+            return drop_packet(pc);
+        }
+    }
+
     if pc.src.family == (xuanarmor_common::IpFamily::Ipv4 as u8) && syn_proxy_enabled != 0 {
         let ip_ptr = match unsafe { parser::ptr_at::<IpHdr>(pc.ctx, ETH_HDR_LEN) } {
             Some(p) => p,
@@ -629,26 +656,6 @@ fn check_tcp_drop(pc: &mut PacketCtx, syn_proxy_enabled: u8, port_rate_enabled: 
         }
     }
 
-    // 协议 + 目的端口聚合限速：伪造源 IP 的 SYN Flood 无法触发 per-IP 计数，
-    // 端口维度不随源地址变化，是唯一兜底（v0.5.0）。
-    if port_rate_enabled != 0 && pc.project_flags & project_modules::SYN_FLOOD != 0 {
-        let key = PortRateKey {
-            protocol: pc.protocol,
-            dport: pc.dport.to_be(),
-            padding: 0,
-        };
-        if port_rate::check_port_rate(&key, pc.now_ns) {
-            pc.rule_id = rules::PORT_RATE;
-            unsafe {
-                with_stats(|s| {
-                    s.total_dropped += 1;
-                    s.port_rate_blocked += 1;
-                    inc_protocol_dropped(s, parser::IPPROTO_TCP);
-                });
-            }
-            return drop_packet(pc);
-        }
-    }
     NO_ACTION
 }
 

@@ -510,7 +510,9 @@ sudo xuanarmor tune --interface eth0 --json
 ## 安装脚本（直连 / 加速）
 
 - `scripts/install.sh`：直连 GitHub 下载，适合海外网络。
-- `scripts/install-cn.sh`：所有 GitHub 下载自动走加速站（默认 `https://gh-proxy.org/`），适合国内网络。
+- `scripts/install-cn.sh`：国内加速入口。它只是设置 `XUANARMOR_GH_PROXY`（默认
+  `https://gh-proxy.org/`）后转调 `scripts/install.sh`，安装逻辑只有一份；
+  直接使用 `sudo XUANARMOR_GH_PROXY=https://gh-proxy.org/ bash scripts/install.sh` 等价。
 
 ```bash
 # 直连

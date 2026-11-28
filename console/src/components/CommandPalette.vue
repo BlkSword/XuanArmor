@@ -60,15 +60,34 @@ function onKey(e: KeyboardEvent) {
 <template>
 <div class="overlay" :class="{ show: commandOpen }" @click="commandOpen = false"></div>
 <div class="palette" :class="{ show: commandOpen }">
-  <input ref="inputEl" v-model="q" placeholder="搜索页面或执行操作…" @keydown="onKey" />
-  <div class="palette-list">
-    <template v-for="c in commands" :key="c.id">
-      <div class="palette-item" :class="{ active: commands.indexOf(c) === idx }" @click="pick(c)" @mouseenter="idx = commands.indexOf(c)">
-        <span>{{ c.label }}</span>
-        <span class="k">{{ c.hint }}</span>
-      </div>
-    </template>
-    <div v-if="!commands.length" class="empty" style="padding: 24px">没有匹配的命令</div>
+  <input
+    ref="inputEl"
+    v-model="q"
+    role="combobox"
+    aria-expanded="true"
+    aria-controls="palette-list"
+    aria-autocomplete="list"
+    :aria-activedescendant="commands.length ? `palette-item-${idx}` : undefined"
+    aria-label="搜索页面或执行操作"
+    placeholder="搜索页面或执行操作…"
+    @keydown="onKey"
+  />
+  <div id="palette-list" class="palette-list" role="listbox" aria-label="命令列表">
+    <div
+      v-for="(c, i) in commands"
+      :id="`palette-item-${i}`"
+      :key="c.id"
+      class="palette-item"
+      :class="{ active: i === idx }"
+      role="option"
+      :aria-selected="i === idx"
+      @click="pick(c)"
+      @mouseenter="idx = i"
+    >
+      <span>{{ c.label }}</span>
+      <span class="k">{{ c.hint }}</span>
+    </div>
+    <div v-if="!commands.length" class="empty" style="padding: 24px" role="presentation">没有匹配的命令</div>
   </div>
 </div>
 </template>

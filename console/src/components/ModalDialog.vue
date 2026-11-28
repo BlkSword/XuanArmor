@@ -1,32 +1,150 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { closeModal, modal } from '../stores/ui'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import ToggleSwitch from './ToggleSwitch.vue'
 
 const busy = ref(false)
-const form = reactive<Record<string, any>>({
+/** 弹窗表单字段（全部显式声明，避免 Record<string, any> 逃逸类型检查）。 */
+interface ModalForm {
+  ip: string
+  duration: number
+  cidr: string
+  protocol: string
+  dport: string
+  action: string
+  pattern: string
+  mask: string
+  name: string
+  description: string
+  actionMode: string
+  target: string
+  port: string
+  modules: string[]
+}
+
+const form = reactive<ModalForm>({
   ip: '', duration: 300, cidr: '', protocol: 'tcp', dport: '', action: 'accept',
   pattern: '', mask: '', name: '', description: '', actionMode: 'defend', target: '', port: '',
-  modules: [] as string[],
+  modules: [],
 })
+
+/** 后端字段既可能是数组也可能是字符串，统一收窄后再填表。 */
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.map(String) : []
+}
 
 watch(() => modal.open, (v) => {
   if (!v) return
   const p = modal.payload || {}
+  const text = (key: string, fallback = '') =>
+    typeof p[key] === 'string' ? (p[key] as string) : p[key] == null ? fallback : String(p[key])
   Object.assign(form, {
-    ip: p.ip || '', duration: 300, cidr: p.cidr || '', protocol: p.protocol || 'tcp',
-    dport: p.dport || '', action: p.action || 'accept', pattern: p.pattern || '',
-    mask: p.mask || '', name: p.name || '', description: p.description || '',
-    actionMode: p.actionMode || 'defend', target: (p.target_ips || []).join(', '), port: p.dport || '',
-    modules: [...(p.enabled_modules || [])],
+    ip: text('ip'),
+    duration: 300,
+    cidr: text('cidr'),
+    protocol: text('protocol', 'tcp'),
+    dport: text('dport'),
+    action: text('action', 'accept'),
+    pattern: text('pattern'),
+    mask: text('mask'),
+    name: text('name'),
+    description: text('description'),
+    actionMode: text('actionMode', 'defend'),
+    target: stringList(p.target_ips).join(', '),
+    port: text('dport'),
+    modules: stringList(p.enabled_modules),
   })
 })
 
 const MODULES = ['l7_scan', 'rate_limit', 'conn_track', 'syn_proxy', 'udp_flood', 'icmp_flood', 'geoip', 'adaptive']
 
+/** 确认框：解析 Promise 后再关闭，避免调用方拿不到结果。 */
+function settleConfirm(value: boolean) {
+  const resolve = modal.payload?.resolve as ((v: boolean) => void) | undefined
+  closeModal()
+  resolve?.(value)
+}
+
+/** 所有「取消」入口（遮罩、关闭、取消按钮、Esc）统一走这里。 */
+function cancelModal() {
+  if (modal.kind === 'confirm') {
+    settleConfirm(false)
+    return
+  }
+  closeModal()
+}
+
+const dialogEl = ref<HTMLElement | null>(null)
+let lastFocused: HTMLElement | null = null
+
+/** 弹窗内可聚焦元素（用于焦点陷阱）。 */
+function focusables(): HTMLElement[] {
+  const root = dialogEl.value
+  if (!root) return []
+  const selector =
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
+    (el) => el.offsetParent !== null || el === document.activeElement,
+  )
+}
+
+/**
+ * Esc 关闭 + Tab 焦点陷阱（审阅问题 P2-18 / FE-3）：
+ * 弹窗打开时 Tab 只能在弹窗内循环，关闭后焦点回到打开它的元素，
+ * 避免键盘用户"Tab 到被遮住的页面上"。
+ */
+function onKeydown(e: KeyboardEvent) {
+  if (!modal.open) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    cancelModal()
+    return
+  }
+  if (e.key !== 'Tab') return
+  const items = focusables()
+  if (!items.length) {
+    e.preventDefault()
+    dialogEl.value?.focus()
+    return
+  }
+  const first = items[0]
+  const last = items[items.length - 1]
+  const active = document.activeElement as HTMLElement | null
+  const inside = !!active && !!dialogEl.value?.contains(active)
+  if (e.shiftKey && (!inside || active === first)) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && (!inside || active === last)) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+watch(
+  () => modal.open,
+  async (open) => {
+    if (open) {
+      lastFocused = document.activeElement as HTMLElement | null
+      await nextTick()
+      const items = focusables()
+      ;(items[0] ?? dialogEl.value)?.focus()
+    } else {
+      lastFocused?.focus?.()
+      lastFocused = null
+    }
+  },
+)
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+
 async function save() {
+  if (modal.kind === 'confirm') {
+    settleConfirm(true)
+    return
+  }
   busy.value = true
   try {
     if (modal.kind === 'block-ip') {
@@ -61,12 +179,22 @@ function toggleModule(m: string) {
 </script>
 
 <template>
-<div class="overlay" :class="{ show: modal.open }" @click="closeModal()"></div>
-<div class="modal" :class="{ show: modal.open }">
+<div class="overlay" :class="{ show: modal.open }" aria-hidden="true" @click="cancelModal()"></div>
+<div
+  ref="dialogEl"
+  class="modal"
+  :class="{ show: modal.open }"
+  role="dialog"
+  aria-modal="true"
+  :aria-label="modal.title"
+  :aria-hidden="!modal.open"
+  :inert="!modal.open"
+  tabindex="-1"
+>
   <div class="modal-head">
     <span>{{ modal.title }}</span>
     <div class="spacer"></div>
-    <button class="btn btn-ghost btn-sm" @click="closeModal()">关闭</button>
+    <button class="btn btn-ghost btn-sm" @click="cancelModal()">关闭</button>
   </div>
   <div class="modal-body">
     <template v-if="modal.kind === 'block-ip'">
@@ -115,8 +243,8 @@ function toggleModule(m: string) {
     </template>
   </div>
   <div class="modal-foot">
-    <button class="btn" @click="closeModal()">取消</button>
-    <button class="btn btn-primary" :disabled="busy" @click="save()">保存</button>
+    <button class="btn" @click="cancelModal()">取消</button>
+    <button class="btn btn-primary" :disabled="busy" @click="save()">{{ modal.kind === 'confirm' ? '确认' : '保存' }}</button>
   </div>
 </div>
 </template>

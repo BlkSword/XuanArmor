@@ -1,8 +1,8 @@
 # XuanArmor 容量规划与实测数据
 
-> 版本：v0.5.0（2026-10-31）
+> 版本：v0.5.4（2026-11-26；实测数据采集于 v0.5.0）
 >
-> 本文给出 v0.5.0 的**实测 CPU/内存数据、推荐部署规格、容量估算公式、eBPF map 内存占用与调优建议**。
+> 本文给出**实测 CPU/内存数据、推荐部署规格、容量估算公式、eBPF map 内存占用与调优建议**。
 > 所有数字都标注了测试条件，请按自己的场景留余量，不要跨条件外推。
 > 能力边界见 [capability-boundaries.md](capability-boundaries.md)；运维流程见 [operations.md](operations.md)。
 

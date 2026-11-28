@@ -1,4 +1,5 @@
 use crate::maps::{PORT_RATE_LIMIT_CFG, PORT_RATE_MAP};
+use xuanarmor_common::pure::fixed_window_step;
 use xuanarmor_common::{PortRateKey, RateCounter};
 
 /// 按目的端口速率计数并返回是否超限。
@@ -31,16 +32,9 @@ pub fn check_port_rate(key: &PortRateKey, now_ns: u64) -> bool {
         return false;
     }
 
-    let mut count: u64 = 1;
-    let mut window_start: u64 = now_ns;
-
-    if let Some(entry) = unsafe { PORT_RATE_MAP.get(key) } {
-        // 仍在同一窗口内：继续累计；否则开启新窗口
-        if now_ns.saturating_sub(entry.last_decay_ns) < window_ns {
-            count = entry.counter.saturating_add(1);
-            window_start = entry.last_decay_ns;
-        }
-    }
+    // 窗口步进逻辑放在 xuanarmor-common::pure 中，可在用户态直接单测（P1-8）。
+    let prev = unsafe { PORT_RATE_MAP.get(key) }.map(|entry| (entry.counter, entry.last_decay_ns));
+    let (count, window_start) = fixed_window_step(prev, now_ns, window_ns);
 
     let updated = RateCounter {
         counter: count,

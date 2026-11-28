@@ -257,6 +257,26 @@ pub fn decay_counter(
     decayed
 }
 
+/// 固定窗口计数器的单步更新（端口聚合限速等 per-key 固定窗口计数使用）。
+///
+/// 返回 `(计数, 窗口起点)`：
+/// - 仍在同一窗口内：计数 +1，窗口起点不变；
+/// - 首次出现或已跨窗口：从 1 重新开始，窗口起点刷新为 `now_ns`。
+///
+/// 抽成纯函数后可在用户态直接单测（`cargo test`），
+/// 让 eBPF 侧的窗口语义不再只能靠 netns 集成脚本覆盖（审阅问题 P1-8）。
+#[inline(always)]
+pub fn fixed_window_step(prev: Option<(u64, u64)>, now_ns: u64, window_ns: u64) -> (u64, u64) {
+    match prev {
+        Some((counter, window_start))
+            if window_ns > 0 && now_ns.saturating_sub(window_start) < window_ns =>
+        {
+            (counter.saturating_add(1), window_start)
+        }
+        _ => (1, now_ns),
+    }
+}
+
 /// 端口/协议 ACL 单条规则匹配结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AclMatch {
@@ -417,7 +437,7 @@ mod tests {
         // 奇数长度：最后一个字节高位补齐。
         let data = [0x00, 0x01, 0x02];
         let expected = {
-            let mut sum: u32 = ((0x00u32) << 8) | 0x01;
+            let mut sum: u32 = 0x01;
             sum += (0x02u32) << 8;
             while (sum >> 16) != 0 {
                 sum = (sum & 0xffff) + (sum >> 16);
@@ -528,6 +548,51 @@ mod tests {
     #[test]
     fn test_port_acl_match_empty_action() {
         assert_eq!(match_port_acl_entry(6, 80, 6, 80, 80, 0), None);
+    }
+
+    #[test]
+    fn test_fixed_window_first_packet_starts_at_one() {
+        assert_eq!(fixed_window_step(None, 1_000, 100_000), (1, 1_000));
+    }
+
+    #[test]
+    fn test_fixed_window_accumulates_within_window() {
+        // 同一窗口内连续命中：计数累加，窗口起点不漂移。
+        assert_eq!(
+            fixed_window_step(Some((1, 1_000)), 2_000, 100_000),
+            (2, 1_000)
+        );
+        assert_eq!(
+            fixed_window_step(Some((41, 1_000)), 100_999, 100_000),
+            (42, 1_000)
+        );
+    }
+
+    #[test]
+    fn test_fixed_window_rolls_over_at_boundary() {
+        // 到达窗口边界（>= window_ns）必须开启新窗口，否则攻击停止后永远无法恢复。
+        assert_eq!(
+            fixed_window_step(Some((42, 1_000)), 101_000, 100_000),
+            (1, 101_000)
+        );
+        assert_eq!(
+            fixed_window_step(Some((42, 1_000)), 200_000, 100_000),
+            (1, 200_000)
+        );
+    }
+
+    #[test]
+    fn test_fixed_window_zero_window_always_resets() {
+        // tick_ms=0 时窗口无效，每次都重置（与 port_rate 的 window_ns==0 提前返回语义一致）。
+        assert_eq!(fixed_window_step(Some((5, 1_000)), 1_001, 0), (1, 1_001));
+    }
+
+    #[test]
+    fn test_fixed_window_saturates_on_overflow() {
+        assert_eq!(
+            fixed_window_step(Some((u64::MAX, 1_000)), 2_000, 100_000),
+            (u64::MAX, 1_000)
+        );
     }
 
     #[test]

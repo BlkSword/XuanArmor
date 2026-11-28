@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PanelCard from '../components/PanelCard.vue'
+import IpLink from '../components/IpLink.vue'
 import { api } from '../api/client'
 import { openDrawer } from '../stores/ui'
 import type { PacketSample } from '../api/types'
@@ -107,7 +108,7 @@ function nextPage() {
             <tr v-for="r in rows" :key="r.id">
               <td class="mono muted">{{ fmtTime(r.timestamp_ns) }}</td>
               <td>
-                <span class="mono cell-link" @click="openDrawer('IP 详情', 'ip', { ip: r.src_ip, count: 0 })">{{ r.src_ip }}</span>
+                <IpLink :ip="r.src_ip" />
               </td>
               <td class="mono">{{ r.dst_ip }}:{{ r.dst_port }}</td>
               <td class="muted">{{ r.protocol }}</td>

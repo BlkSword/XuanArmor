@@ -1,8 +1,9 @@
 import * as mock from './mock'
 import type {
-  AttackEvent, AttackEventPage, AuditEntry, AuditVerifyReport, BlockEntry, ConfigSnapshot, L7Pattern,
-  MapUsage, ModuleState, PacketPage, PacketSample, PageResult, PortAclEntry, ProtectionProject, Role,
-  SeriesPoint, Stats, WhitelistEntry,
+  AttackEvent, AttackEventPage, AuditEntry, AuditVerifyReport, BlockEntry, ConfigSnapshot, CreatedToken,
+  HubNode, HubStatus, IpDetail, L7Pattern, MapUsage, ModuleState, NotifyConfig, NotifyDelivery, PacketPage,
+  PacketSample, PageResult, PortAclEntry, ProtectionProject, RawObject, Role, SeriesPoint, Stats, TokenInfo,
+  TokenListResponse, VersionInfo, WhitelistEntry,
 } from './types'
 import { reasonLabel } from '../utils/format'
 
@@ -16,14 +17,13 @@ const initialMode = params.get('mock') === '1'
 export const state = {
   mode: initialMode as 'auto' | 'mock' | 'live',
   live: false,
-  // 令牌只保留在内存中：浏览器侧认证依赖后端下发的 HttpOnly Cookie。
-  // 旧实现把同一令牌写进 localStorage，会让 HttpOnly 形同虚设（XSS 可直接读取）。
-  token: '',
+  // 浏览器侧认证完全依赖后端下发的 HttpOnly Cookie，内存中不保存任何明文令牌：
+  // 一旦请求带上 Authorization: Bearer，后端会优先采信 header（auth.rs），
+  // HttpOnly Cookie 的防护就被前端自己绕过了（审阅问题 P0-3 / FE-2）。
+  // CLI/TUI 等非浏览器客户端仍用 Bearer（Rust 侧实现，与此无关）。
 }
 
-export function getToken() { return state.token }
 export const demoMode = () => state.mode === 'mock'
-export function setToken(t: string) { state.token = t }
 
 // ---------------------------------------------------------------- mock state
 let mockSeries = mock.makeSeries()
@@ -48,7 +48,22 @@ const RULE_NAMES: Record<number, string> = {
 }
 
 /** rule_name 缺失或为「未知」时按 rule_id 兜底，保证新规则在表格里可读。 */
-function normalizeRuleName(raw: any): string {
+// ------------------------------------------------------- 原始 JSON 收窄工具
+/** 非对象一律视为空对象，避免 normalize* 里到处写防御性判空。 */
+const asRaw = (v: unknown): RawObject =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as RawObject) : {}
+/** 只有真正的数组才当列表用。 */
+const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+/** 转字符串：null/undefined 用兜底值，其余保持可读。 */
+const str = (v: unknown, fallback = ''): string =>
+  v === null || v === undefined ? fallback : typeof v === 'string' ? v : String(v)
+/** 转数字：NaN/Infinity 用兜底值（后端可能返回字符串数字）。 */
+const num = (v: unknown, fallback = 0): number => {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : fallback
+}
+
+function normalizeRuleName(raw: RawObject): string {
   const id = Number(raw?.rule_id)
   const byId = Number.isFinite(id) ? RULE_NAMES[id] : undefined
   const name = typeof raw?.rule_name === 'string' ? raw.rule_name.trim() : ''
@@ -84,75 +99,85 @@ function modulePatch(id: string, enabled: boolean): Record<string, unknown> {
   }
 }
 
-function normalizeModule(m: any): ModuleState {
+function normalizeModule(raw: unknown): ModuleState {
+  const m = asRaw(raw)
   return {
-    id: String(m.id),
-    name: String(m.name ?? m.id),
-    group: String(m.category ?? m.group ?? '其他'),
-    description: String(m.description ?? ''),
+    id: str(m.id),
+    name: str(m.name ?? m.id),
+    group: str(m.category ?? m.group, '其他'),
+    description: str(m.description),
     enabled: !!m.enabled,
-    statsKey: m.stats_key || m.statsKey || undefined,
-    fields: (m.editable_fields || m.fields || [])
-      .filter((f: any) => f && f.type !== 'readonly')
-      .map((f: any) => ({
-        key: String(f.id ?? f.key),
-        label: String(f.label ?? f.id ?? f.key),
-        value: f.value,
-        type: f.type === 'switch' ? 'switch' : 'number',
+    statsKey: (m.stats_key ?? m.statsKey) as keyof Stats | undefined,
+    fields: asList(m.editable_fields ?? m.fields)
+      .map(asRaw)
+      .filter((f) => f.type !== 'readonly')
+      .map((f) => ({
+        key: str(f.id ?? f.key),
+        label: str(f.label ?? f.id ?? f.key),
+        value: f.value as number | boolean,
+        type: f.type === 'switch' ? ('switch' as const) : ('number' as const),
       })),
-    patch: modulePatch(String(m.id), !!m.enabled),
+    patch: modulePatch(str(m.id), !!m.enabled),
   }
 }
 
-function normalizeSeries(raw: any): SeriesPoint[] {
-  const list = Array.isArray(raw) ? raw : (raw?.series || [])
-  return list.map((p: any) => {
-    const ns: number | undefined = p.timestamp_ns
-    const ms = ns ? Math.round(ns / 1e6) : Number(p.timestamp ?? 0) * 1000
-    const dropped = Number(p.dps ?? p.dropped ?? 0)
-    const pps = Number(p.pps ?? 0)
+function normalizeSeries(raw: unknown): SeriesPoint[] {
+  const list = Array.isArray(raw) ? raw : asList(asRaw(raw).series)
+  return list.map((item) => {
+    const p = asRaw(item)
+    const ns = num(p.timestamp_ns)
+    const ms = ns > 0 ? Math.round(ns / 1e6) : num(p.timestamp) * 1000
+    const dropped = num(p.dps ?? p.dropped)
+    const pps = num(p.pps)
     return { t: ms, pps, dps: dropped, passed: Math.max(0, pps - dropped), dropped }
   })
 }
 
-function normalizeEvents(raw: any): AttackEvent[] {
-  const list = Array.isArray(raw) ? raw : (raw?.events || [])
-  return list.map((e: any, i: number) => {
+function normalizeEvents(raw: unknown): AttackEvent[] {
+  const list = Array.isArray(raw) ? raw : asList(asRaw(raw).events)
+  return list.map((item, i) => {
+    const e = asRaw(item)
     const rule = normalizeRuleName(e)
+    const seq = typeof e.seq === 'number' ? e.seq : undefined
     return {
       // v0.5.4：后端提供窗口内全局序号，作为跨页稳定的列表 key
-      id: e.seq != null ? `evt-${e.seq}` : (e.id || `evt-${e.timestamp_ns ?? i}-${i}`),
-      seq: typeof e.seq === 'number' ? e.seq : undefined,
-      timestamp_ns: Number(e.timestamp_ns ?? Date.now() * 1e6),
-      src_ip: String(e.src_ip ?? '—'),
-      dst_ip: e.dst_ip != null ? String(e.dst_ip) : undefined,
+      id: seq != null ? `evt-${seq}` : (str(e.id) || `evt-${num(e.timestamp_ns)}-${i}`),
+      seq,
+      timestamp_ns: num(e.timestamp_ns, Date.now() * 1e6),
+      src_ip: str(e.src_ip, '—'),
+      dst_ip: e.dst_ip != null ? str(e.dst_ip) : undefined,
       src_port: typeof e.src_port === 'number' ? e.src_port : undefined,
-      dst_port: Number(e.dst_port ?? 0),
-      protocol: protoName(e.protocol),
-      action: actionName(e.action),
+      dst_port: num(e.dst_port),
+      protocol: protoName(typeof e.protocol === 'number' || typeof e.protocol === 'string' ? e.protocol : undefined),
+      action: actionName(typeof e.action === 'number' || typeof e.action === 'string' ? e.action : undefined),
       rule,
-      reason: e.reason ? reasonLabel(e.reason) : rule,
+      reason: e.reason ? reasonLabel(str(e.reason)) : rule,
       length: typeof e.length === 'number' ? e.length : undefined,
-      interface: e.interface ? String(e.interface) : undefined,
+      interface: e.interface ? str(e.interface) : undefined,
     }
   })
 }
 
-function normalizePackets(raw: any): PacketSample[] {
-  const list = Array.isArray(raw) ? raw : (raw?.entries || raw?.packets || [])
-  return list.map((e: any, i: number) => ({
-    id: e.id || `pkt-${e.timestamp_ns ?? i}-${i}`,
-    timestamp_ns: Number(e.timestamp_ns ?? Date.now() * 1e6),
-    src_ip: String(e.src_ip ?? '—'),
-    dst_ip: String(e.dst_ip ?? '—'),
-    src_port: Number(e.src_port ?? 0),
-    dst_port: Number(e.dst_port ?? 0),
-    protocol: protoName(e.protocol),
-    action: actionName(e.action),
-    length: Number(e.packet_len ?? e.length ?? 0),
-    tcp_flags: e.tcp_flags,
-    payload_preview: e.payload_hex ? e.payload_hex.slice(0, 48) : undefined,
-  }))
+function normalizePackets(raw: unknown): PacketSample[] {
+  const source = asRaw(raw)
+  const list = Array.isArray(raw) ? raw : (asList(source.entries).length ? asList(source.entries) : asList(source.packets))
+  return list.map((item, i) => {
+    const e = asRaw(item)
+    const payload = typeof e.payload_hex === 'string' ? e.payload_hex.slice(0, 48) : undefined
+    return {
+      id: str(e.id) || `pkt-${num(e.timestamp_ns)}-${i}`,
+      timestamp_ns: num(e.timestamp_ns, Date.now() * 1e6),
+      src_ip: str(e.src_ip, '—'),
+      dst_ip: str(e.dst_ip, '—'),
+      src_port: num(e.src_port),
+      dst_port: num(e.dst_port),
+      protocol: protoName(typeof e.protocol === 'number' || typeof e.protocol === 'string' ? e.protocol : undefined),
+      action: actionName(typeof e.action === 'number' || typeof e.action === 'string' ? e.action : undefined),
+      length: num(e.packet_len ?? e.length),
+      tcp_flags: e.tcp_flags ? str(e.tcp_flags) : undefined,
+      payload_preview: payload,
+    }
+  })
 }
 
 const AUDIT_LABELS: Record<string, string> = {
@@ -162,46 +187,63 @@ const AUDIT_LABELS: Record<string, string> = {
 }
 
 /** 后端审计条目 → 控制台展示结构；导出供审计 SSE 实时消息复用（v0.5.4）。 */
-export function normalizeAudit(raw: any): AuditEntry[] {
-  const list = Array.isArray(raw) ? raw : (raw?.entries || [])
-  return list.map((e: any, i: number) => {
-    const detail = e.detail ?? {}
-    const target = detail.ip || detail.cidr || (detail.count ? `${detail.count} 条` : '—')
+export function normalizeAudit(raw: unknown): AuditEntry[] {
+  const list = Array.isArray(raw) ? raw : asList(asRaw(raw).entries)
+  return list.map((item, i) => {
+    const e = asRaw(item)
+    const rawDetail = e.detail ?? {}
+    const detail = asRaw(rawDetail)
+    const target = detail.ip ?? detail.cidr ?? (detail.count ? `${detail.count} 条` : '—')
+    const ts = num(e.timestamp_ns) || Date.parse(str(e.timestamp)) * 1e6 || Date.now() * 1e6
+    const actionKey = str(e.action)
     return {
-      id: e.id || `aud-${i}`,
-      timestamp_ns: e.timestamp_ns ?? (Date.parse(e.timestamp) * 1e6 || Date.now() * 1e6),
-      actor: String(e.actor ?? 'system'),
-      action: AUDIT_LABELS[e.action] || String(e.action ?? ''),
-      target: String(target),
-      detail: typeof detail === 'string' ? detail : JSON.stringify(detail ?? {}),
-      source_ip: String(e.source_ip ?? '—'),
+      id: str(e.id) || `aud-${i}`,
+      timestamp_ns: ts,
+      actor: str(e.actor, 'system'),
+      action: AUDIT_LABELS[actionKey] || actionKey,
+      target: str(target),
+      detail: typeof rawDetail === 'string' ? rawDetail : JSON.stringify(detail ?? {}),
+      source_ip: str(e.source_ip, '—'),
     }
   })
 }
 
-function normalizeBlocks(raw: any): BlockEntry[] {
-  const list = Array.isArray(raw) ? raw : (raw?.entries || raw?.blacklist || [])
-  return list.map((b: any) => ({
-    ip: String(b.ip ?? ''),
-    reason: String(b.reason ?? ''),
-    last_reason: String(b.last_reason ?? ''),
-    origin: String(b.origin ?? ''),
-    created_ns: Number(b.created_ns ?? Date.now() * 1e6),
-    expires_ns: Number(b.expires_ns ?? 0),
-    hits: Number(b.hits ?? b.hit_count ?? 0),
-  }))
+function normalizeBlocks(raw: unknown): BlockEntry[] {
+  const source = asRaw(raw)
+  const list = Array.isArray(raw)
+    ? raw
+    : (asList(source.entries).length ? asList(source.entries) : asList(source.blacklist))
+  return list.map((item) => {
+    const b = asRaw(item)
+    return {
+      ip: str(b.ip),
+      reason: str(b.reason),
+      last_reason: str(b.last_reason),
+      origin: str(b.origin),
+      created_ns: num(b.created_ns, Date.now() * 1e6),
+      expires_ns: num(b.expires_ns),
+      hits: num(b.hits ?? b.hit_count),
+    }
+  })
 }
 
-function normalizeWhitelist(raw: any): WhitelistEntry[] {
-  const list = Array.isArray(raw) ? raw : (raw?.entries || raw?.whitelist || [])
-  return list.map((w: any) => ({ cidr: String(w.cidr ?? w), note: String(w.note ?? '') }))
+function normalizeWhitelist(raw: unknown): WhitelistEntry[] {
+  const source = asRaw(raw)
+  const list = Array.isArray(raw)
+    ? raw
+    : (asList(source.entries).length ? asList(source.entries) : asList(source.whitelist))
+  return list.map((item) => {
+    if (typeof item === 'string') return { cidr: item, note: '' }
+    const w = asRaw(item)
+    return { cidr: str(w.cidr ?? w), note: str(w.note) }
+  })
 }
 
 // ---------------------------------------------------------------- transport
 /** 统一解析响应：JSON 正常解析；纯文本/空响应不再抛 SyntaxError，而是包装成 {ok,message}。 */
 async function raw<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (state.token) headers.Authorization = `Bearer ${state.token}`
+  // 不设置 Authorization：同源请求自动携带 HttpOnly 会话 Cookie。
   const res = await fetch(path, {
     credentials: 'same-origin',
     ...init,
@@ -313,9 +355,7 @@ export const api = {
   async authCheck(): Promise<Role | null> {
     if (state.mode === 'mock') return 'admin'
     try {
-      const headers: Record<string, string> = {}
-      if (state.token) headers.Authorization = `Bearer ${state.token}`
-      const res = await fetch('/api/auth/check', { credentials: 'same-origin', headers })
+      const res = await fetch('/api/auth/check', { credentials: 'same-origin' })
       if (!res.ok) return null
       const body = await res.json().catch(() => null)
       return body?.role === 'readonly' ? 'readonly' : 'admin'
@@ -333,38 +373,31 @@ export const api = {
   },
   async mapUsage(): Promise<MapUsage> {
     if (state.mode === 'mock') return mock.makeMapUsage()
-    const r = await fetchOrNull<any>('/api/map-usage')
+    const r = await fetchOrNull<RawObject>('/api/map-usage')
     if (!r) return { maps: [], warn_threshold: 0.8, sampled_ns: 0, sampled_cap: 0 }
-    const maps: any[] = Array.isArray(r.maps) ? r.maps : []
     return {
-      maps: maps.map((m: any) => {
-        const max = Number(m.max ?? m.max_entries ?? 0)
-        const entries = Number(m.entries ?? m.used ?? 0)
-        const ratio = Number(m.ratio ?? (max > 0 ? entries / max : 0))
-        return {
-          name: String(m.name ?? ''),
-          type: String(m.type ?? m.map_type ?? ''),
-          entries: Number.isFinite(entries) ? entries : 0,
-          max: Number.isFinite(max) ? max : 0,
-          ratio: Number.isFinite(ratio) ? ratio : 0,
-        }
+      maps: asList(r.maps).map(asRaw).map((m) => {
+        const max = num(m.max ?? m.max_entries)
+        const entries = num(m.entries ?? m.used)
+        const ratio = num(m.ratio ?? (max > 0 ? entries / max : 0))
+        return { name: str(m.name), type: str(m.type ?? m.map_type), entries, max, ratio }
       }),
-      warn_threshold: Number(r.warn_threshold ?? 0.8),
-      sampled_cap: Number(r.sampled_cap ?? 0),
-      sampled_ns: Number(r.sampled_ns ?? 0),
+      warn_threshold: num(r.warn_threshold, 0.8),
+      sampled_cap: num(r.sampled_cap),
+      sampled_ns: num(r.sampled_ns),
     }
   },
   async auditVerify(): Promise<AuditVerifyReport> {
     if (state.mode === 'mock') return mock.makeAuditVerify()
-    const r = await fetchOrNull<any>('/api/audit/verify')
+    const r = await fetchOrNull<RawObject>('/api/audit/verify')
     if (!r) return { ok: false, enabled: false, checked: 0, first_bad_seq: null }
     return {
       ok: !!r.ok,
       enabled: r.enabled !== false,
-      message: r.message ? String(r.message) : undefined,
-      checked: Number(r.checked ?? 0),
-      first_bad_seq: r.first_bad_seq === null || r.first_bad_seq === undefined ? null : Number(r.first_bad_seq),
-      path: r.path ? String(r.path) : undefined,
+      message: r.message ? str(r.message) : undefined,
+      checked: num(r.checked),
+      first_bad_seq: r.first_bad_seq === null || r.first_bad_seq === undefined ? null : num(r.first_bad_seq),
+      path: r.path ? str(r.path) : undefined,
     }
   },
   /** 流量曲线：duration_s 由时间范围选择器决定，图表随范围切换而变化。 */
@@ -373,7 +406,7 @@ export const api = {
       mockSeries = mock.makeSeries(Math.max(24, Math.min(120, Math.round(durationSeconds / 60))))
       return mockSeries
     }
-    const r = await fetchOrNull<any>(`/api/metrics/series?duration_s=${Math.max(60, Math.floor(durationSeconds))}`)
+    const r = await fetchOrNull<unknown>(`/api/metrics/series?duration_s=${Math.max(60, Math.floor(durationSeconds))}`)
     return r ? normalizeSeries(r) : []
   },
   /**
@@ -400,12 +433,12 @@ export const api = {
     if (offset) params.set('offset', String(offset))
     if (q) params.set('q', q)
     if (opts.protocol != null) params.set('protocol', String(opts.protocol))
-    const r = await fetchOrNull<any>(`/api/attack-events?${params.toString()}`)
+    const r = await fetchOrNull<RawObject>(`/api/attack-events?${params.toString()}`)
     if (!r) return { items: [], total: 0, window: 1000, truncated: false }
     return {
       items: normalizeEvents(r),
-      total: Number(r.total ?? r.count ?? 0),
-      window: Number(r.window ?? 1000),
+      total: num(r.total ?? r.count),
+      window: num(r.window, 1000),
       truncated: !!r.truncated,
     }
   },
@@ -428,15 +461,13 @@ export const api = {
     if (opts.before_ns) params.set('before_ns', String(opts.before_ns))
     if (opts.ip) params.set('ip', opts.ip)
     if (opts.action != null) params.set('action', String(opts.action))
-    const r = await fetchOrNull<any>(`/api/packets?${params.toString()}`)
+    const r = await fetchOrNull<RawObject>(`/api/packets?${params.toString()}`)
     if (!r) return { items: [], total: 0, usage: { entries: 0, bytes: 0 } }
+    const usage = asRaw(r.usage)
     return {
       items: normalizePackets(r),
-      total: Number(r.total ?? r.count ?? 0),
-      usage: {
-        entries: Number(r.usage?.entries ?? 0),
-        bytes: Number(r.usage?.bytes ?? 0),
-      },
+      total: num(r.total ?? r.count),
+      usage: { entries: num(usage.entries), bytes: num(usage.bytes) },
     }
   },
   async audit(opts: AuditOptions = {}): Promise<PageResult<AuditEntry>> {
@@ -457,14 +488,9 @@ export const api = {
     if (offset) params.set('offset', String(offset))
     if (filter) params.set('filter', filter)
     if (actor) params.set('actor', actor)
-    const r = await fetchOrNull<any>(`/api/audit?${params.toString()}`)
+    const r = await fetchOrNull<RawObject>(`/api/audit?${params.toString()}`)
     if (!r) return { items: [], total: 0, limit, offset }
-    return {
-      items: normalizeAudit(r),
-      total: Number(r.total ?? r.count ?? 0),
-      limit,
-      offset,
-    }
+    return { items: normalizeAudit(r), total: num(r.total ?? r.count), limit, offset }
   },
   async blacklist(opts: BlacklistOptions = {}): Promise<PageResult<BlockEntry>> {
     const limit = Math.min(Math.max(opts.limit ?? 200, 1), 2000)
@@ -485,55 +511,52 @@ export const api = {
     if (q) params.set('q', q)
     if (opts.reason && opts.reason !== 'all') params.set('reason', opts.reason)
     if (opts.origin && opts.origin !== 'all') params.set('origin', opts.origin)
-    const r = await fetchOrNull<any>(`/api/blacklist?${params.toString()}`)
+    const r = await fetchOrNull<RawObject>(`/api/blacklist?${params.toString()}`)
     if (!r) return { items: [], total: 0, limit, offset }
-    return {
-      items: normalizeBlocks(r),
-      total: Number(r.total ?? r.count ?? 0),
-      limit,
-      offset,
-    }
+    return { items: normalizeBlocks(r), total: num(r.total ?? r.count), limit, offset }
   },
   async whitelist(): Promise<WhitelistEntry[]> {
     if (state.mode === 'mock') return mock.whitelist.map((w) => ({ ...w }))
-    const r = await fetchOrNull<any>('/api/whitelist')
+    const r = await fetchOrNull<unknown>('/api/whitelist')
     return r ? normalizeWhitelist(r) : []
   },
   async portAcl(): Promise<PortAclEntry[]> {
     if (state.mode === 'mock') return mock.portAcl.map((a) => ({ ...a }))
-    const r = await fetchOrNull<any>('/api/port-acl')
-    const list = r ? (r.items || r) : []
-    return list.map((a: any) => ({ protocol: String(a.protocol), dport: String(a.dport), action: String(a.action) }))
+    const r = await fetchOrNull<unknown>('/api/port-acl')
+    const list = Array.isArray(r) ? r : asList(asRaw(r).items)
+    return list.map(asRaw).map((a) => ({ protocol: str(a.protocol), dport: str(a.dport), action: str(a.action) }))
   },
   async l7Patterns(): Promise<L7Pattern[]> {
     if (state.mode === 'mock') return mock.l7Patterns.map((p) => ({ ...p }))
-    const r = await fetchOrNull<any>('/api/l7-patterns')
-    const list = r ? (r.patterns || r) : []
-    return list.map((p: any) => ({ pattern: String(p.pattern ?? ''), mask: p.mask || undefined }))
+    const r = await fetchOrNull<unknown>('/api/l7-patterns')
+    const list = Array.isArray(r) ? r : asList(asRaw(r).patterns)
+    return list.map(asRaw).map((p) => ({ pattern: str(p.pattern), mask: p.mask ? str(p.mask) : undefined }))
   },
   async projects(): Promise<ProtectionProject[]> {
     if (state.mode === 'mock') return mock.projects.map((p) => ({ ...p }))
-    const r = await fetchOrNull<any>('/api/protection-projects')
-    const list = r ? (r.projects || r) : []
-    return list.map((p: any) => ({
-      name: String(p.name ?? ''), description: String(p.description ?? ''),
-      protocol: String(p.protocol ?? 'tcp'), dport: String(p.dport ?? ''),
-      target_ips: (p.target_ips || []).map(String),
-      enabled_modules: (p.enabled_modules || []).map(String),
-      action: (p.action || 'defend') as ProtectionProject['action'],
-      enabled: p.enabled ?? true,
+    const r = await fetchOrNull<unknown>('/api/protection-projects')
+    const list = Array.isArray(r) ? r : asList(asRaw(r).projects)
+    return list.map(asRaw).map((p) => ({
+      name: str(p.name),
+      description: str(p.description),
+      protocol: str(p.protocol, 'tcp'),
+      dport: str(p.dport),
+      target_ips: asList(p.target_ips).map(String),
+      enabled_modules: asList(p.enabled_modules).map(String),
+      action: (p.action ? str(p.action) : 'defend') as ProtectionProject['action'],
+      enabled: p.enabled !== false,
     }))
   },
   async config(): Promise<ConfigSnapshot> {
     if (state.mode === 'mock') return mock.makeConfig()
-    const r = await fetchOrNull<any>('/api/config')
-    return (r ?? {}) as ConfigSnapshot
+    const r = await fetchOrNull<ConfigSnapshot>('/api/config')
+    return r ?? ({} as ConfigSnapshot)
   },
   async modules(stats: Stats): Promise<ModuleState[]> {
     if (state.mode === 'mock') return mock.makeModules(stats)
-    const r = await fetchOrNull<any>('/api/protection-modules')
+    const r = await fetchOrNull<unknown>('/api/protection-modules')
     if (!r) return []
-    const list = r.modules || r
+    const list = Array.isArray(r) ? r : asList(asRaw(r).modules)
     return list.map(normalizeModule)
   },
 
@@ -614,44 +637,64 @@ export const api = {
     await mutate('/api/threat-intel/sync', {})
     return { ok: true }
   },
-  async hubStatus(): Promise<any | null> {
+  async hubStatus(): Promise<HubStatus | null> {
     if (state.mode === 'mock') return null
-    return fetchOrNull<any>('/api/hub/status')
+    return fetchOrNull<HubStatus>('/api/hub/status')
   },
-  async hubNodes(): Promise<any[] | null> {
+  async hubNodes(): Promise<HubNode[] | null> {
     if (state.mode === 'mock') return null
-    const r = await fetchOrNull<any>('/api/hub/proxy/nodes')
+    const r = await fetchOrNull<unknown>('/api/hub/proxy/nodes')
     if (!r) return null
-    return r.nodes || r
+    const list = Array.isArray(r) ? r : asList(asRaw(r).nodes)
+    return list.map((item) => asRaw(item) as unknown as HubNode)
   },
-  async versionCheck(): Promise<any | null> {
+  async versionCheck(): Promise<VersionInfo | null> {
     if (state.mode === 'mock') return null
-    return fetchOrNull<any>('/api/version/check')
+    return fetchOrNull<VersionInfo>('/api/version/check')
   },
-  async ipDetail(ip: string): Promise<any | null> {
-    return fetchOrNull<any>(`/api/ip-detail?ip=${encodeURIComponent(ip)}`)
+  async ipDetail(ip: string): Promise<IpDetail | null> {
+    return fetchOrNull<IpDetail>(`/api/ip-detail?ip=${encodeURIComponent(ip)}`)
   },
 
   // ── API Token 管理（仅 admin 可用；运行时 Token 持久化到数据目录） ──
-  async tokens(): Promise<any> {
+  async tokens(): Promise<TokenListResponse> {
     if (state.mode === 'mock') {
-      return { tokens: [
-        { name: 'admin', role: 'admin', scopes: ['*'], source: 'config' },
-        { name: 'monitor', role: 'readonly', scopes: ['read', 'events'], source: 'runtime' },
-      ], count: 2 }
+      return {
+        tokens: [
+          { name: 'admin', role: 'admin', scopes: ['*'], source: 'config' },
+          { name: 'monitor', role: 'readonly', scopes: ['read', 'events'], source: 'runtime' },
+        ],
+        count: 2,
+      }
     }
-    const r = await fetchOrNull<any>('/api/tokens')
-    return r ?? { tokens: [], count: 0 }
+    const r = await fetchOrNull<unknown>('/api/tokens')
+    const list = Array.isArray(r) ? r : asList(asRaw(r).tokens)
+    const tokens: TokenInfo[] = list.map(asRaw).map((t) => ({
+      name: str(t.name),
+      role: str(t.role),
+      scopes: asList(t.scopes).map(String),
+      source: str(t.source),
+    }))
+    return { tokens, count: tokens.length }
   },
-  async createToken(name: string, role: string, scopes: string[]): Promise<any> {
-    return raw<any>('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role, scopes }) })
+  async createToken(name: string, role: string, scopes: string[]): Promise<CreatedToken> {
+    return raw<CreatedToken>('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role, scopes }) })
   },
   async revokeToken(name: string): Promise<void> {
     await raw(`/api/tokens/${encodeURIComponent(name)}`, { method: 'DELETE' })
   },
+  /**
+   * 重置服务端访问令牌（P0-2）。服务端会轮换令牌、写回 config.toml 并刷新
+   * HttpOnly Cookie；返回值里的明文 token 只给 CLI 用，浏览器侧必须忽略。
+   */
+  async resetToken(): Promise<{ ok: boolean }> {
+    if (state.mode === 'mock') return { ok: true }
+    await raw('/api/auth/reset-token', { method: 'POST' })
+    return { ok: true }
+  },
 
   // ── 告警通知（多通道） ──
-  async notifyConfig(): Promise<any> {
+  async notifyConfig(): Promise<NotifyConfig> {
     if (state.mode === 'mock') {
       return {
         enabled: true, threshold_dps: 1000, cooldown_s: 60,
@@ -662,29 +705,48 @@ export const api = {
         },
       }
     }
-    const r = await fetchOrNull<any>('/api/notify')
-    return r ?? { enabled: false, threshold_dps: 1000, cooldown_s: 60, email: { enabled: false, host: '', port: 587, username: '', has_password: false, from: '', to: [], security: 'starttls' } }
+    const r = await fetchOrNull<RawObject>('/api/notify')
+    const email = asRaw(r?.email)
+    return {
+      enabled: !!r?.enabled,
+      threshold_dps: num(r?.threshold_dps, 1000),
+      cooldown_s: num(r?.cooldown_s, 60),
+      email: {
+        enabled: !!email.enabled,
+        host: str(email.host),
+        port: num(email.port, 587),
+        username: str(email.username),
+        password: '',
+        has_password: !!email.has_password,
+        from: str(email.from),
+        to: asList(email.to).map(String),
+        security: str(email.security, 'starttls'),
+      },
+    }
   },
-  async saveNotify(config: Record<string, unknown>): Promise<any> {
-    return raw<any>('/api/notify', { method: 'PUT', body: JSON.stringify(config) })
+  async saveNotify(config: Record<string, unknown>): Promise<{ ok: boolean }> {
+    await raw('/api/notify', { method: 'PUT', body: JSON.stringify(config) })
+    return { ok: true }
   },
-  async testNotify(): Promise<any> {
-    return raw<any>('/api/notify/test', { method: 'POST' })
+  async testNotify(): Promise<{ ok: boolean; message?: string; sent: number }> {
+    const r = await raw<RawObject>('/api/notify/test', { method: 'POST' })
+    return { ok: true, message: r?.message ? str(r.message) : undefined, sent: num(r?.sent) }
   },
-  async notifyDeliveries(limit = 20): Promise<any[]> {
+  async notifyDeliveries(limit = 20): Promise<NotifyDelivery[]> {
     if (state.mode === 'mock') return []
-    const r = await fetchOrNull<any>(`/api/notify/deliveries?limit=${limit}`)
-    return r?.deliveries ?? []
+    const r = await fetchOrNull<unknown>(`/api/notify/deliveries?limit=${limit}`)
+    const list = Array.isArray(r) ? r : asList(asRaw(r).deliveries)
+    return list.map((item) => asRaw(item) as unknown as NotifyDelivery)
   },
 
   async ipSeries(ip: string, durationSeconds = 3600): Promise<SeriesPoint[]> {
     if (state.mode === 'mock') return []
-    const r = await fetchOrNull<any>(`/api/ip-series?ip=${encodeURIComponent(ip)}&duration_s=${Math.max(60, Math.floor(durationSeconds))}`)
+    const r = await fetchOrNull<unknown>(`/api/ip-series?ip=${encodeURIComponent(ip)}&duration_s=${Math.max(60, Math.floor(durationSeconds))}`)
     if (!r) return []
-    return (r.series || []).map((p: any) => {
-      const drops = Number(p.drop_count ?? 0)
-      const passes = Number(p.pass_count ?? 0)
-      return { t: Number(p.timestamp ?? 0) * 1000, pps: passes, dps: drops, passed: passes, dropped: drops }
+    return asList(asRaw(r).series).map(asRaw).map((p) => {
+      const drops = num(p.drop_count)
+      const passes = num(p.pass_count)
+      return { t: num(p.timestamp) * 1000, pps: passes, dps: drops, passed: passes, dropped: drops }
     })
   },
 }

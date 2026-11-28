@@ -71,10 +71,11 @@ cp console/dist/index.html xuanarmor/web/app.html
 
 `src/api/client.ts` 自动判断：
 
-- 通过 XuanArmor 服务访问（http/https）：调用真实 `/api/*`，登录态用 `xuanarmor-token`
-  Cookie 或 `Authorization: Bearer`；
-- 直接打开 `dist/index.html`（file://）或接口不可达：回退到 `mock.ts` 的样例数据，
-  顶栏显示「演示数据」；
+- 通过 XuanArmor 服务访问（http/https）：调用真实 `/api/*`，登录态**只用**后端下发的
+  `xuanarmor-token` HttpOnly Cookie；浏览器侧不再保存明文 Token，也不发送
+  `Authorization: Bearer`（否则会绕过 HttpOnly 防护，见审阅问题 P0-3）；
+- 直接打开 `dist/index.html`（file://）或显式 `?mock=1`：使用 `mock.ts` 的样例数据；
+  顶栏只显示连接状态（实时/离线），不会把样例数据标成"演示数据"谎称实时；
 - 可用 `?mock=1` / `?live=1` 强制模式；`?theme=dark|light` 可覆盖主题（演示/截图用）。
 
 ## 验证

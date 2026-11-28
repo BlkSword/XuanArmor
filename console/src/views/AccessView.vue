@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PanelCard from '../components/PanelCard.vue'
+import IpLink from '../components/IpLink.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import { openDrawer, openModal } from '../stores/ui'
@@ -219,7 +220,7 @@ async function unblockAllExpired() {
               <tr v-for="b in blocks" :key="b.ip" :class="{ selected: selected.has(b.ip) }">
                 <td class="col-check"><input type="checkbox" :checked="selected.has(b.ip)" @change="toggle(b.ip)" /></td>
                 <td>
-                  <span class="mono cell-link" @click="openDrawer('IP 详情', 'ip', { ip: b.ip, count: b.hits })">{{ b.ip }}</span>
+                  <IpLink :ip="b.ip" :count="b.hits" />
                 </td>
                 <td>
                   {{ reasonLabel(b.reason) }}

@@ -1,4 +1,5 @@
 mod api;
+mod audit;
 mod auth;
 mod feed;
 mod limiter;
@@ -18,7 +19,8 @@ pub(crate) mod time {
 }
 
 use crate::{
-    auth::HubAuth, limiter::RateLimiter, registry::NodeRegistry, state::AppState, store::Store,
+    audit::HubAuditor, auth::HubAuth, limiter::RateLimiter, registry::NodeRegistry,
+    state::AppState, store::Store,
 };
 use anyhow::{bail, Context, Result};
 use clap::Parser;
@@ -44,6 +46,14 @@ struct Args {
 
     #[arg(long, default_value = "/var/lib/xuanarmor-hub/policies.redb")]
     store_path: PathBuf,
+
+    /// 审计日志路径（JSON Lines + 哈希链），默认与策略库同目录。
+    #[arg(long, default_value = "/var/lib/xuanarmor-hub/audit.log")]
+    audit_log: PathBuf,
+
+    /// 关闭审计落盘（仅保留 tracing 输出）。
+    #[arg(long)]
+    no_audit: bool,
 
     #[arg(long)]
     tls_cert: Option<PathBuf>,
@@ -192,11 +202,26 @@ async fn main() -> Result<()> {
         );
     }
 
+    let audit_path = if args.no_audit {
+        None
+    } else {
+        Some(args.audit_log.clone())
+    };
+    let auditor = Arc::new(HubAuditor::new(audit_path));
+    if let Some(path) = auditor.path() {
+        tracing::info!(path = %path.display(), "Hub 审计日志已启用（JSON Lines + 哈希链）");
+    } else {
+        tracing::warn!("Hub 审计落盘已关闭（--no-audit），仅输出 tracing");
+    }
+
     let state = Arc::new(AppState {
         store,
         registry: Arc::clone(&registry),
         auth: HubAuth::new(token, node_tokens),
         rate_limiter,
+        auditor,
+        rules_read_audit: dashmap::DashMap::new(),
+        started_at: std::time::Instant::now(),
         node_timeout_ns: args.node_timeout_s * 1_000_000_000,
     });
 

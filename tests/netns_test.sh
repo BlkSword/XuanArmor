@@ -62,9 +62,12 @@ cleanup() {
     if [ -n "$STORE_BAK" ] && [ -f "$STORE_BAK" ]; then
         mv -f "$STORE_BAK" "$STORE_FILE" 2>/dev/null || true
     fi
+    # BPF link 默认 pin 在 bpffs（v0.5.2 persist_link=true），必须随测试一起清理，
+    # 否则下一轮测试会复用到上一轮残留的 link（审阅问题 P1-9：这行原本落在 cleanup 之外，
+    # 只在脚本启动时执行一次，EXIT trap 根本不会清理 pin）。
+    rm -f /run/xuanarmor-bpf/xuanarmor_xdp_link /sys/fs/bpf/xuanarmor_xdp_link 2>/dev/null || true
     rm -f "$mktemp_cfg" /tmp/dummy_xdp.o /tmp/sc_recv1 /tmp/sc_recv2 2>/dev/null || true
 }
-    rm -f /run/xuanarmor-bpf/xuanarmor_xdp_link /sys/fs/bpf/xuanarmor_xdp_link 2>/dev/null || true
 trap cleanup EXIT
 
 ip netns del xuanarmor-client 2>/dev/null || true
@@ -104,8 +107,19 @@ wait_ready() {
         fi
         sleep 0.25
     done
-    echo "WARN: XuanArmor API not ready within 10s"
+    echo "FAIL: XuanArmor API not ready within 10s"
     return 1
+}
+
+# 就绪失败必须终止测试（审阅问题 P1-10）。
+# 旧写法 `wait_ready || true` 把启动失败吞掉，后面的断言会在"防护程序根本没起来"的
+# 状态下继续跑：黑名单测试可能因为默认 DROP 误判通过，热加载/分片等用例则给出误导性结论。
+require_ready() {
+    if ! wait_ready; then
+        echo "FAIL: XuanArmor 未在 10s 内就绪（进程启动失败 / XDP 挂载失败，见上方日志）"
+        kill ${XUANARMOR_PID:-} 2>/dev/null || true
+        exit 1
+    fi
 }
 
 mktemp_cfg=$(mktemp /tmp/xuanarmor-XXXXXX.toml)
@@ -118,7 +132,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 echo "=== Test 1: blacklist source IP 10.0.0.2 should be dropped ==="
 if ip netns exec xuanarmor-client ping -c 3 -W 2 10.0.0.1 >/dev/null 2>&1; then
@@ -146,7 +160,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 ip netns exec xuanarmor-server tcpdump -i veth-server -nn -c 5 -w /tmp/t15_server.pcap tcp port 12345 2>/dev/null &
 SVR_DUMP=$!
@@ -200,7 +214,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 先确认正常 ping 可达
 if ! ip netns exec xuanarmor-client ping -c 1 -W 2 10.0.0.1 >/dev/null 2>&1; then
@@ -247,7 +261,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 先确认正常 ping 可达
 if ! ip netns exec xuanarmor-client ping -c 1 -W 2 10.0.0.1 >/dev/null 2>&1; then
@@ -340,7 +354,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 启动服务端 nc 监听 8080，后台接收数据
 rm -f /tmp/l7_server_recv
@@ -407,7 +421,7 @@ TOML
 cp target/x86_64-unknown-linux-musl/release/xuanarmor /tmp/xuanarmor
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 if ! ip netns exec xuanarmor-client ping -c 2 -W 2 10.0.0.1 >/dev/null 2>&1; then
     echo "FAIL: initial ping blocked before reload"
@@ -476,7 +490,7 @@ TOML
 cp target/x86_64-unknown-linux-musl/release/xuanarmor /tmp/xuanarmor
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 先确认 ping 能通
 if ! ip netns exec xuanarmor-client ping -c 2 -W 2 10.0.0.1 >/dev/null 2>&1; then
@@ -643,7 +657,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 8080 命中项目 DROP：数据无法送达
 ip netns exec xuanarmor-server nc -l 10.0.0.1 8080 > /tmp/pp_recv_drop 2>/dev/null &
@@ -695,7 +709,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 高阈值（默认 200）下正常握手不应被挑战，保持透明
 ip netns exec xuanarmor-server nc -l 10.0.0.1 9010 > /tmp/sc_base 2>/dev/null &
@@ -750,7 +764,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 10.0.0.2 在 allow 列表（10.0.0.0/24,CN）内：普通包与大包分片都应放行
 if ip netns exec xuanarmor-client ping -c 1 -W 2 10.0.0.1 >/dev/null 2>&1 &&    ip netns exec xuanarmor-client ping -s 2000 -c 2 -W 2 10.0.0.1 >/dev/null 2>&1; then
@@ -802,7 +816,7 @@ TOML
 
 ip netns exec xuanarmor-server /tmp/xuanarmor start --config "$mktemp_cfg" &
 XUANARMOR_PID=$!
-wait_ready || true
+require_ready
 
 # 3 个未完成握手的 SYN，阈值 2，应触发连接跟踪 DROP
 ip netns exec xuanarmor-client hping3 -S -p 80 -c 3 -i u10000 10.0.0.1 >/dev/null 2>&1 || true

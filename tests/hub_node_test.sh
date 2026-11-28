@@ -230,9 +230,11 @@ wait_for "protection_projects synced" 10 "node_curl /api/protection-projects | j
 echo "PASS: Hub rules synced to node"
 
 echo "=== Test H8: Hub Dashboard and Node cluster page are served ==="
-node_curl / | grep -q "集群节点" || true
-hub_curl / | grep -q "XuanArmor Hub" || true
-hub_curl /login | grep -q "Hub Token" || true
+# 旧写法三行都带 `|| true`，等于没有任何断言（审阅问题 P1-11）：
+# 页面 500 或资源缺失时脚本仍然打印 PASS。这里改为真实失败退出。
+node_curl / | grep -q "集群节点" || { echo "FAIL: 节点控制台未返回集群节点页面"; exit 1; }
+hub_curl / | grep -q "XuanArmor Hub" || { echo "FAIL: Hub 控制台页面异常"; exit 1; }
+hub_curl /login | grep -q "Hub Token" || { echo "FAIL: Hub 登录页异常"; exit 1; }
 echo "PASS: dashboards served"
 
 TEST_PASSED=1

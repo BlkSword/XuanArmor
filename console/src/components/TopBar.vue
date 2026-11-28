@@ -53,18 +53,24 @@ function openRelease() {
       <span class="crumb-title">{{ title }}</span>
     </div>
     <div class="spacer"></div>
-    <div class="search" role="search" @click="openSearch()">
-      <span>⌕</span>
+    <button type="button" class="search" title="搜索 IP、规则、事件（Ctrl K）" @click="openSearch()">
+      <span aria-hidden="true">⌕</span>
       <span>搜索 IP、规则、事件…</span>
       <kbd>Ctrl K</kbd>
-    </div>
+    </button>
     <span class="state" :title="xdp.title"><span class="dot" :class="xdp.dot"></span>{{ xdp.text }}</span>
     <span v-if="isReadonly" class="state warn" title="只读令牌：可查看全部数据，写操作会被服务端拒绝（403）">
       <span class="dot warn"></span>只读
     </span>
-    <span v-if="updateInfo.available" class="state danger" :title="`发现新版本 v${updateInfo.latest}，点击查看发布说明`" style="cursor: pointer" @click="openRelease">
+    <button
+      v-if="updateInfo.available"
+      type="button"
+      class="state danger"
+      :title="`发现新版本 v${updateInfo.latest}，查看发布说明`"
+      @click="openRelease"
+    >
       <span class="dot danger"></span>可升级
-    </span>
+    </button>
     <span class="topbar-divider"></span>
     <button class="icon-btn" toggles="refresh" title="刷新（R）" @click="refresh(true)">刷新</button>
     <button class="icon-btn" title="切换主题" @click="cycleTheme()">{{ themeLabel }}</button>

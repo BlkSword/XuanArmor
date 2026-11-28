@@ -16,7 +16,9 @@ async function check(name, hash, musts) {
   await page.waitForTimeout(1400)
   const text = await page.evaluate(() => document.body.innerText)
   const missing = musts.filter((m) => !text.includes(m))
-  const live = text.includes('实时')
+  // 「实时」只在总览/攻击事件页出现，不能当作全局在线标志（旧断言让 geoip/rules 永远失败）。
+  // 顶栏的 XDP 状态来自全局 stats 拉取，任何页面能显示它才代表真正连上了后端。
+  const live = text.includes('XDP native') || text.includes('XDP generic')
   results[name] = { live, missing, ok: missing.length === 0 }
 }
 await page.goto(base + '/#/overview', { waitUntil: 'load' })
@@ -30,7 +32,7 @@ await check('modules', '/modules', ['SYN Flood 防护', '连接跟踪'])
 await check('access', '/access', ['203.0.113.9'])
 await check('l7', '/l7', ['GET /'])
 await check('projects', '/projects', ['web-public'])
-await check('geoip', '/geoip', ['威胁情报源'])
+await check('geoip', '/geoip', ['GeoIP / ASN 策略'])
 await check('rules', '/rules', ['edge-api-01'])
 await check('settings', '/settings', ['eth0', '0.5.3', '访问控制与分片', '非首片分片策略'])
 
