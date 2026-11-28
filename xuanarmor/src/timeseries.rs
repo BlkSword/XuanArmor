@@ -31,6 +31,24 @@ pub struct MetricPoint {
     pub udp_flood_blocked: u64,
     pub icmp_flood_blocked: u64,
     pub geoip_blocked: u64,
+    /// v0.5.5：补齐此前没有进时序的拦截计数，供分析页做全量回看。
+    #[serde(default)]
+    pub port_rate_blocked: u64,
+    #[serde(default)]
+    pub fragment_blocked: u64,
+    #[serde(default)]
+    pub conn_track_blocked: u64,
+    #[serde(default)]
+    pub tcp_rst_sent: u64,
+    /// 信任分分布是瞬时值（非累计），rollup 里取每小时最后一个值。
+    #[serde(default)]
+    pub trust_trusted: u64,
+    #[serde(default)]
+    pub trust_neutral: u64,
+    #[serde(default)]
+    pub trust_suspicious: u64,
+    #[serde(default)]
+    pub trust_malicious: u64,
     /// Derived: dropped packets per second since the previous point.
     /// `None` indicates that no packets were observed during this interval.
     pub dps: Option<u64>,
@@ -52,6 +70,36 @@ pub struct MetricPoint {
     pub port_dropped: std::collections::HashMap<u16, u64>,
 }
 
+/// 按小时聚合的长期回看桶（v0.5.5）。
+///
+/// 10s 采样只保留 24h；更长的窗口（7d/30d）由这里的小时桶支撑。
+/// 桶只存**增量**，API 返回时再累加成累计值，前端沿用"相邻两点相减"的逻辑。
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct RollupBucket {
+    /// 桶起点（单调秒，按 3600 对齐）。
+    pub hour_start: u64,
+    pub passed: u64,
+    pub dropped: u64,
+    pub blacklist: u64,
+    pub rate_limit: u64,
+    pub syn_flood: u64,
+    pub l7: u64,
+    pub adaptive: u64,
+    pub udp_flood: u64,
+    pub icmp_flood: u64,
+    pub geoip: u64,
+    pub port_rate: u64,
+    pub fragment: u64,
+    pub conn_track: u64,
+    pub tcp_rst: u64,
+    /// 小时内的峰值速率。
+    pub peak_pps: u64,
+    pub peak_dps: u64,
+}
+
+/// 保留多少个小时桶（30 天）。
+const ROLLUP_HOURS: usize = 24 * 30;
+
 /// Fixed-size in-memory ring buffer for time-series metrics.
 ///
 /// Designed to be cheap enough to sample every few seconds from a tokio task
@@ -60,6 +108,8 @@ pub struct MetricPoint {
 #[derive(Debug)]
 pub struct TimeSeriesWindow {
     slots: VecDeque<MetricPoint>,
+    /// 小时级 rollup（独立于 10s 环，保留 30 天）。
+    rollups: VecDeque<RollupBucket>,
     capacity: usize,
     interval_s: u64,
     /// Timestamp of the most recently written slot (0 if none).
@@ -79,6 +129,7 @@ impl TimeSeriesWindow {
     pub fn new(capacity: usize, interval_s: u64) -> Self {
         Self {
             slots: VecDeque::with_capacity(capacity),
+            rollups: VecDeque::with_capacity(ROLLUP_HOURS),
             capacity,
             interval_s,
             head_timestamp: 0,
@@ -170,6 +221,14 @@ impl TimeSeriesWindow {
             udp_flood_blocked: stats.udp_flood_blocked.load(Ordering::Relaxed),
             icmp_flood_blocked: stats.icmp_flood_blocked.load(Ordering::Relaxed),
             geoip_blocked: stats.geoip_blocked.load(Ordering::Relaxed),
+            port_rate_blocked: stats.port_rate_blocked.load(Ordering::Relaxed),
+            fragment_blocked: stats.fragment_blocked.load(Ordering::Relaxed),
+            conn_track_blocked: stats.conn_track_blocked.load(Ordering::Relaxed),
+            tcp_rst_sent: stats.tcp_rst_sent.load(Ordering::Relaxed),
+            trust_trusted: stats.trust_trusted.load(Ordering::Relaxed),
+            trust_neutral: stats.trust_neutral.load(Ordering::Relaxed),
+            trust_suspicious: stats.trust_suspicious.load(Ordering::Relaxed),
+            trust_malicious: stats.trust_malicious.load(Ordering::Relaxed),
             dps,
             pps,
             dps_max: dps,
@@ -179,15 +238,78 @@ impl TimeSeriesWindow {
             port_dropped,
         };
 
+        // rollup 需要上一个点的累计值来算区间增量，先取快照再入环。
+        let prev = self.slots.back().cloned();
         if self.slots.len() == self.capacity {
             self.slots.pop_front();
         }
-        self.slots.push_back(point);
+        let pps_val = point.pps.unwrap_or(0);
+        let dps_val = point.dps.unwrap_or(0);
+        self.slots.push_back(point.clone());
+        self.accumulate_rollup(&point, prev.as_ref(), pps_val, dps_val);
 
         self.head_timestamp = now;
         self.last_total_packets = total_packets;
         self.last_total_dropped = total_dropped;
         self.last_total_passed = total_passed;
+    }
+
+    /// 把一个采样点累加进当前小时桶（v0.5.5）。
+    ///
+    /// 累计计数取差值写进小时桶；通过/丢弃总量用总计数求差；
+    /// 峰值速率取小时内的最大值。第一个点没有基线，只贡献峰值。
+    fn accumulate_rollup(
+        &mut self,
+        point: &MetricPoint,
+        prev: Option<&MetricPoint>,
+        pps: u64,
+        dps: u64,
+    ) {
+        let hour = point.timestamp / 3600 * 3600;
+        if self.rollups.back().map(|b| b.hour_start) != Some(hour) {
+            self.rollups.push_back(RollupBucket {
+                hour_start: hour,
+                ..Default::default()
+            });
+            while self.rollups.len() > ROLLUP_HOURS {
+                self.rollups.pop_front();
+            }
+        }
+        let Some(bucket) = self.rollups.back_mut() else {
+            return;
+        };
+        if let Some(p) = prev {
+            bucket.passed += point.total_passed.saturating_sub(p.total_passed);
+            bucket.dropped += point.total_dropped.saturating_sub(p.total_dropped);
+            bucket.blacklist += point.blacklist_blocked.saturating_sub(p.blacklist_blocked);
+            bucket.rate_limit += point.rate_limited.saturating_sub(p.rate_limited);
+            bucket.syn_flood += point.syn_flood_blocked.saturating_sub(p.syn_flood_blocked);
+            bucket.l7 += point.l7_blocked.saturating_sub(p.l7_blocked);
+            bucket.adaptive += point.adaptive_blocked.saturating_sub(p.adaptive_blocked);
+            bucket.udp_flood += point.udp_flood_blocked.saturating_sub(p.udp_flood_blocked);
+            bucket.icmp_flood += point
+                .icmp_flood_blocked
+                .saturating_sub(p.icmp_flood_blocked);
+            bucket.geoip += point.geoip_blocked.saturating_sub(p.geoip_blocked);
+            bucket.port_rate += point.port_rate_blocked.saturating_sub(p.port_rate_blocked);
+            bucket.fragment += point.fragment_blocked.saturating_sub(p.fragment_blocked);
+            bucket.conn_track += point
+                .conn_track_blocked
+                .saturating_sub(p.conn_track_blocked);
+            bucket.tcp_rst += point.tcp_rst_sent.saturating_sub(p.tcp_rst_sent);
+        }
+        bucket.peak_pps = bucket.peak_pps.max(pps);
+        bucket.peak_dps = bucket.peak_dps.max(dps);
+    }
+
+    /// 过去 hours 小时的小时桶（升序）。
+    pub fn rollup_snapshot(&self, hours: u64) -> Vec<RollupBucket> {
+        let cutoff = monotonic_now_secs().saturating_sub(hours.saturating_mul(3600));
+        self.rollups
+            .iter()
+            .filter(|b| b.hour_start >= cutoff)
+            .cloned()
+            .collect()
     }
 
     /// Timestamp of the newest recorded point (0 if empty).

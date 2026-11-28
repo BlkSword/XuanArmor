@@ -7,10 +7,17 @@ export const demoMode = () => clientDemoMode()
 export const polls = ref(0)
 
 /** 全局时间范围：所有趋势图共用，切换后立即重新拉取对应窗口的数据。 */
-export type RangeKey = '15m' | '1h' | '24h'
-export const RANGE_SECONDS: Record<RangeKey, number> = { '15m': 900, '1h': 3600, '24h': 86400 }
-export const RANGE_LABEL: Record<RangeKey, string> = { '15m': '15 分钟', '1h': '1 小时', '24h': '24 小时' }
-export const range = ref<RangeKey>('1h')
+export type RangeKey = '15m' | '1h' | '6h' | '24h'
+export const RANGE_SECONDS: Record<RangeKey, number> = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400 }
+export const RANGE_LABEL: Record<RangeKey, string> = { '15m': '15 分钟', '1h': '1 小时', '6h': '6 小时', '24h': '24 小时' }
+/** 合法范围键，供 URL 解析与组件渲染复用。 */
+export const RANGE_KEYS = Object.keys(RANGE_SECONDS) as RangeKey[]
+function storedRange(): RangeKey {
+  const fromUrl = new URLSearchParams(location.search).get('range')
+  if (fromUrl && RANGE_KEYS.includes(fromUrl as RangeKey)) return fromUrl as RangeKey
+  return '1h'
+}
+export const range = ref<RangeKey>(storedRange())
 /** 曲线数据加载中（切换时间范围时用于显示过渡动画） */
 export const seriesLoading = ref(false)
 /** 版本检测结果：有新版本时右上角显示红点 */
@@ -28,8 +35,18 @@ export async function checkUpdate() {
 }
 export const rangeSeconds = computed(() => RANGE_SECONDS[range.value])
 export const rangeLabel = computed(() => RANGE_LABEL[range.value])
+/** 时间范围写进 URL，刷新/分享后仍保持同一窗口（不需要路由参数）。 */
+function syncRangeUrl(next: RangeKey) {
+  try {
+    const url = new URL(location.href)
+    if (next === '1h') url.searchParams.delete('range')
+    else url.searchParams.set('range', next)
+    history.replaceState(history.state, '', url.toString())
+  } catch { /* 静态预览/无 history 环境忽略 */ }
+}
 export function setRange(next: RangeKey) {
   range.value = next
+  syncRangeUrl(next)
   refresh(true)
 }
 export const live = ref(false)
@@ -128,6 +145,61 @@ if (themeMedia) {
   const onChange = () => { if (store.theme === 'system') initTheme() }
   themeMedia.addEventListener?.('change', onChange)
 }
+
+/**
+ * 配色方案预览（2026-11-28）：?palette=teal|lime|mono。
+ * 只写 data-palette，不进 localStorage、不改主题，去掉参数即回到默认色板。
+ * 三个方案共用 B 方向的骨架，只有色相与中性色温不同。
+ */
+export const PALETTES = ['teal', 'lime', 'mono', 'classic'] as const
+export type Palette = (typeof PALETTES)[number]
+export const PALETTE_LABEL: Record<Palette, string> = {
+  teal: '冷灰 · 电光青',
+  lime: '午夜 · 酸绿',
+  mono: '石墨 · 信号红',
+  classic: '经典蓝（v2）',
+}
+const PALETTE_KEY = 'xuanarmor-palette'
+function storedPalette(): Palette {
+  const v = localStorage.getItem(PALETTE_KEY)
+  return v && (PALETTES as readonly string[]).includes(v) ? (v as Palette) : 'teal'
+}
+export const palette = ref<Palette>(storedPalette())
+
+function applyPalette(next: Palette) {
+  const el = document.documentElement
+  // classic 回到 v2 原始蓝：移除属性，让 :root 默认 token 生效
+  if (next === 'classic') delete el.dataset.palette
+  else el.dataset.palette = next
+}
+
+/** 切换配色：写 localStorage + 立即生效；?palette= 仍可临时覆盖（只影响当前页面）。 */
+export function setPalette(next: Palette) {
+  palette.value = next
+  applyPalette(next)
+  try { localStorage.setItem(PALETTE_KEY, next) } catch { /* 隐私模式忽略 */ }
+}
+
+export function initPalette() {
+  const wanted = new URLSearchParams(location.search).get('palette')
+  if (wanted === 'classic') {
+    delete document.documentElement.dataset.palette
+    return
+  }
+  if (wanted && (PALETTES as readonly string[]).includes(wanted)) {
+    applyPalette(wanted as Palette)
+    return
+  }
+  applyPalette(storedPalette())
+}
+
+/** 主题显式设置（设置页用），与右上角循环切换共用持久化键。 */
+export function setTheme(next: 'system' | 'light' | 'dark') {
+  store.theme = next
+  try { localStorage.setItem('xuanarmor-theme', next) } catch { /* 忽略 */ }
+  initTheme()
+}
+initPalette()
 export function cycleTheme() {
   store.theme = store.theme === 'system' ? 'light' : store.theme === 'light' ? 'dark' : 'system'
   localStorage.setItem('xuanarmor-theme', store.theme)

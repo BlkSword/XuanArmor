@@ -2,18 +2,19 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PanelCard from '../components/PanelCard.vue'
 import IpLink from '../components/IpLink.vue'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import { openDrawer, openModal } from '../stores/ui'
-import type { BlockEntry, PortAclEntry, WhitelistEntry } from '../api/types'
-import { fmtDuration, fmtInt, reasonLabel } from '../utils/format'
+import type { BlockEntry, ThreatIntelFeed, WhitelistEntry } from '../api/types'
+import { fmtDuration, fmtInt, fmtTime, reasonLabel } from '../utils/format'
 
-const tab = ref<'black' | 'white' | 'acl'>('black')
+type Tab = 'black' | 'white' | 'geo' | 'feeds'
+const tab = ref<Tab>('black')
+
+/* ── 黑名单（服务端分页） ───────────────────────────────── */
 const blocks = ref<BlockEntry[]>([])
-/** 服务端过滤后的黑名单总条数（v0.5.4 服务端分页，只渲染当前页） */
 const total = ref(0)
-const whites = ref<WhitelistEntry[]>([])
-const acls = ref<PortAclEntry[]>([])
 const q = ref('')
 const reason = ref('all')
 const origin = ref('all')
@@ -22,17 +23,47 @@ const pageSize = 100
 const selected = ref<Set<string>>(new Set())
 const busy = ref(false)
 const loading = ref(false)
-
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
-/** 筛选下拉选项：累积历史页出现过的值，避免选中后选项消失无法切回。 */
 const reasonOptions = ref<string[]>([])
 const originOptions = ref<string[]>([])
 const allChecked = computed(() => blocks.value.length > 0 && blocks.value.every((b) => selected.value.has(b.ip)))
 
+/* ── 白名单 ─────────────────────────────────────────────── */
+const whites = ref<WhitelistEntry[]>([])
+
+/* ── 地域与 ASN ─────────────────────────────────────────── */
+const geoEnabled = ref(false)
+const geoDefault = ref<'pass' | 'drop'>('pass')
+const countries = ref('CN, SG')
+const allowCountries = ref('')
+const asns = ref('')
+const csvPath = ref('/etc/xuanarmor/geoip.csv')
+const geoBusy = ref(false)
+
+/* ── 情报源（v0.5.5，GET /api/threat-intel） ─────────────── */
+const feeds = ref<ThreatIntelFeed[]>([])
+const feedBusy = ref(false)
+
+async function loadFeeds() {
+  feeds.value = await api.threatIntel()
+}
+async function syncFeeds() {
+  feedBusy.value = true
+  try {
+    await api.syncThreatIntel()
+    toast('已触发威胁情报同步', '后台拉取完成后状态会更新', 'ok')
+    window.setTimeout(() => void loadFeeds(), 2500)
+  } catch (e) {
+    toast('同步失败', String(e), 'danger')
+  } finally {
+    feedBusy.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   try {
-    const [b, w, a] = await Promise.all([
+    const [b, w] = await Promise.all([
       api.blacklist({
         limit: pageSize,
         offset: (page.value - 1) * pageSize,
@@ -41,26 +72,17 @@ async function load() {
         origin: origin.value !== 'all' ? origin.value : undefined,
       }),
       api.whitelist(),
-      api.portAcl(),
     ])
     blocks.value = b.items
     total.value = b.total
-    // 删除/筛选后 total 变小，页码收敛到最后一页，避免停在空白页
     const maxPage = Math.max(1, Math.ceil(b.total / pageSize))
     if (page.value > maxPage) {
       page.value = maxPage
       return load()
     }
     whites.value = w
-    acls.value = a
-    reasonOptions.value = [...new Set([
-      ...reasonOptions.value,
-      ...b.items.map((x) => x.reason).filter(Boolean),
-    ])]
-    originOptions.value = [...new Set([
-      ...originOptions.value,
-      ...b.items.map((x) => x.origin).filter(Boolean),
-    ])]
+    reasonOptions.value = [...new Set([...reasonOptions.value, ...b.items.map((x) => x.reason).filter(Boolean)])]
+    originOptions.value = [...new Set([...originOptions.value, ...b.items.map((x) => x.origin).filter(Boolean)])]
     // 翻页/筛选后清空跨页选中，避免批量解除误伤不可见条目
     selected.value = new Set()
   } finally {
@@ -76,15 +98,23 @@ watch([q, reason, origin], () => {
     load()
   }, 250)
 })
+
+const onSaved = () => load()
+onMounted(async () => {
+  window.addEventListener('xuanarmor:saved', onSaved)
+  await load()
+  await loadFeeds().catch(() => {})
+  const cfg = await api.config()
+  geoEnabled.value = !!cfg.geoip_enabled
+  geoDefault.value = cfg.geoip_default_action === 1 ? 'drop' : 'pass'
+  const g = (cfg as unknown as { geoip?: Record<string, unknown> }).geoip || {}
+  countries.value = ((g.block_countries as string[]) || []).join(', ')
+  allowCountries.value = ((g.allow_countries as string[]) || []).join(', ')
+  asns.value = ((g.block_asns as string[]) || []).join(', ')
+  if (g.country_blocks_csv) csvPath.value = String(g.country_blocks_csv)
+})
 onBeforeUnmount(() => {
   if (filterTimer) window.clearTimeout(filterTimer)
-})
-const onSaved = () => load()
-onMounted(() => {
-  window.addEventListener('xuanarmor:saved', onSaved)
-  load()
-})
-onBeforeUnmount(() => {
   window.removeEventListener('xuanarmor:saved', onSaved)
 })
 
@@ -119,7 +149,7 @@ async function bulkUnblock() {
   const ips = [...selected.value]
   try {
     for (const ip of ips) await api.unblock(ip)
-    toast(`已解除 ${ips.length} 条封禁`, '数据面立即生效', 'ok')
+    toast('已解除 ' + ips.length + ' 条封禁', '数据面立即生效', 'ok')
     selected.value = new Set()
     load()
   } finally {
@@ -131,25 +161,39 @@ async function delWhite(cidr: string) {
   toast('已移除白名单', cidr, 'warn')
   load()
 }
-async function removeAcl(i: number) {
-  acls.value.splice(i, 1)
-  await api.savePortAcl(acls.value)
-  toast('端口 ACL 已更新', '', 'ok')
-}
-async function saveAcl() {
-  await api.savePortAcl(acls.value)
-  toast('端口 ACL 已保存', `${acls.value.length} 条规则`, 'ok')
-}
 /** 只清理当前页中已过期的封禁（服务端分页后不再全量遍历）。 */
 async function unblockAllExpired() {
   busy.value = true
   try {
     const expired = blocks.value.filter((b) => b.expires_ns && b.expires_ns <= Date.now() * 1e6)
     for (const b of expired) await api.unblock(b.ip)
-    toast('已清理当前页过期封禁', `${expired.length} 条`, 'ok')
+    toast('已清理当前页过期封禁', expired.length + ' 条', 'ok')
     load()
   } finally {
     busy.value = false
+  }
+}
+async function saveGeo() {
+  geoBusy.value = true
+  try {
+    await api.patchConfig({
+      geoip_enabled: geoEnabled.value,
+      geoip_default_action: geoDefault.value === 'drop' ? 1 : 0,
+    })
+    toast('GeoIP 策略已保存', geoEnabled.value ? '运行时生效' : '已停用', 'ok')
+  } finally {
+    geoBusy.value = false
+  }
+}
+async function reloadGeo() {
+  geoBusy.value = true
+  try {
+    await api.reloadGeoIp()
+    toast('GeoIP CSV 已重载', csvPath.value, 'ok')
+  } catch (e) {
+    toast('重载失败', String(e), 'danger')
+  } finally {
+    geoBusy.value = false
   }
 }
 </script>
@@ -157,30 +201,41 @@ async function unblockAllExpired() {
 <template>
   <div class="page">
     <div class="page-head">
-      <div class="page-title">访问控制</div>
+      <div class="page-title">名单</div>
       <div class="page-meta">
         黑名单 <span class="mono">{{ fmtInt(total) }}</span> · 白名单
-        <span class="mono">{{ fmtInt(whites.length) }}</span> · ACL
-        <span class="mono">{{ fmtInt(acls.length) }}</span>
+        <span class="mono">{{ fmtInt(whites.length) }}</span> · 地域 {{ geoEnabled ? '已启用' : '已停用' }}
       </div>
       <div class="page-actions">
         <button class="btn btn-sm" :disabled="loading" @click="load">刷新</button>
         <button v-if="tab === 'black'" class="btn btn-primary btn-sm" @click="openModal('封禁 IP', 'block-ip')">封禁 IP</button>
-        <button v-if="tab === 'white'" class="btn btn-primary btn-sm" @click="openModal('添加白名单', 'whitelist')">添加白名单</button>
-        <button v-if="tab === 'acl'" class="btn btn-primary btn-sm" @click="saveAcl">保存 ACL</button>
+        <button v-else-if="tab === 'white'" class="btn btn-primary btn-sm" @click="openModal('添加白名单', 'whitelist')">添加白名单</button>
+        <template v-else-if="tab === 'feeds'">
+          <span class="state" :class="feeds.length ? 'ok' : 'warn'">
+            <span class="dot" :class="feeds.length ? 'ok' : 'warn'"></span>{{ feeds.length }} 个 feed
+          </span>
+          <button class="btn btn-primary btn-sm" :disabled="feedBusy" @click="syncFeeds">{{ feedBusy ? '触发中…' : '同步全部' }}</button>
+        </template>
+        <template v-else>
+          <button class="btn btn-sm" :disabled="geoBusy" @click="reloadGeo">重载 CSV</button>
+          <button class="btn btn-primary btn-sm" :disabled="geoBusy" @click="saveGeo">保存</button>
+        </template>
       </div>
     </div>
 
     <PanelCard flush>
       <div class="tabs">
         <button class="tab" :class="{ active: tab === 'black' }" @click="tab = 'black'">
-          黑名单 <span class="nav-badge">{{ total }}</span>
+          IP 黑名单 <span class="nav-badge">{{ fmtInt(total) }}</span>
         </button>
         <button class="tab" :class="{ active: tab === 'white' }" @click="tab = 'white'">
-          白名单 <span class="nav-badge">{{ whites.length }}</span>
+          IP 白名单 <span class="nav-badge">{{ whites.length }}</span>
         </button>
-        <button class="tab" :class="{ active: tab === 'acl' }" @click="tab = 'acl'">
-          端口 ACL <span class="nav-badge">{{ acls.length }}</span>
+        <button class="tab" :class="{ active: tab === 'geo' }" @click="tab = 'geo'">
+          地域与 ASN
+        </button>
+        <button class="tab" :class="{ active: tab === 'feeds' }" @click="tab = 'feeds'">
+          情报源 <span class="nav-badge">{{ feeds.length }}</span>
         </button>
       </div>
 
@@ -219,9 +274,7 @@ async function unblockAllExpired() {
             <tbody>
               <tr v-for="b in blocks" :key="b.ip" :class="{ selected: selected.has(b.ip) }">
                 <td class="col-check"><input type="checkbox" :checked="selected.has(b.ip)" @change="toggle(b.ip)" /></td>
-                <td>
-                  <IpLink :ip="b.ip" :count="b.hits" />
-                </td>
+                <td><IpLink :ip="b.ip" :count="b.hits" /></td>
                 <td>
                   {{ reasonLabel(b.reason) }}
                   <span v-if="b.last_reason" class="muted">/ 叠加 {{ reasonLabel(b.last_reason) }}</span>
@@ -239,7 +292,7 @@ async function unblockAllExpired() {
                   </div>
                 </td>
               </tr>
-              <tr v-if="!blocks.length"><td colspan="7" class="empty"><div class="title">黑名单为空</div>没有正在封禁的源地址</td></tr>
+              <tr v-if="!blocks.length"><td colspan="7" class="empty"><div class="title">黑名单为空</div>没有正在封禁的源地址；可在攻击事件里就地封禁</td></tr>
             </tbody>
           </table>
         </div>
@@ -268,33 +321,65 @@ async function unblockAllExpired() {
             </tbody>
           </table>
         </div>
-        <div class="panel-note">白名单优先级最高。</div>
+        <div class="panel-note">白名单优先级最高；误封回滚时优先加白而不是删黑名单。</div>
       </template>
 
-      <template v-else>
+      <template v-else-if="tab === 'feeds'">
         <div class="table-wrap">
           <table class="dt">
-            <thead><tr><th>协议</th><th>目的端口</th><th>动作</th><th class="col-actions">操作</th></tr></thead>
+            <thead><tr><th>名称</th><th>来源 URL</th><th style="width:86px">动作</th><th class="col-num" style="width:78px">间隔</th><th style="width:150px">上次同步</th><th style="width:110px">结果</th></tr></thead>
             <tbody>
-              <tr v-for="(a, i) in acls" :key="i">
-                <td class="muted">{{ a.protocol.toUpperCase() }}</td>
-                <td class="mono cell-main">{{ a.dport }}</td>
+              <tr v-for="f in feeds" :key="f.name">
+                <td class="cell-main">{{ f.name }}</td>
+                <td class="mono muted" :title="f.url">{{ f.url }}</td>
+                <td><span class="badge" :class="f.action === 'drop' ? 'bad' : 'ok'">{{ f.action.toUpperCase() }}</span></td>
+                <td class="col-num mono muted">{{ Math.round(f.interval_s / 60) }}m</td>
+                <td class="mono muted">{{ f.last_sync_ns ? fmtTime(f.last_sync_ns) : '本进程未同步' }}</td>
                 <td>
-                  <span class="state" :class="a.action === 'accept' ? 'ok' : 'danger'">
-                    <span class="dot" :class="a.action === 'accept' ? 'ok' : 'danger'"></span>
-                    {{ a.action === 'accept' ? 'ACCEPT' : 'DENY' }}
-                  </span>
-                </td>
-                <td class="col-actions">
-                  <div class="row-actions"><button class="btn btn-sm" @click="removeAcl(i)">删除</button></div>
+                  <span v-if="f.last_error" class="state danger" :title="f.last_error"><span class="dot danger"></span>失败</span>
+                  <span v-else-if="f.last_ok" class="state ok"><span class="dot ok"></span>+{{ fmtInt(f.last_added) }}</span>
+                  <span v-else class="muted">—</span>
                 </td>
               </tr>
-              <tr v-if="!acls.length"><td colspan="4" class="empty"><div class="title">暂无端口 ACL</div>最多 32 条，空表时数据面跳过匹配</td></tr>
+              <tr v-if="!feeds.length"><td colspan="6" class="empty"><div class="title">未配置威胁情报 feed</div>在 config.toml 的 [threat_intel] 下添加 feeds 后重启</td></tr>
             </tbody>
           </table>
         </div>
-        <div class="panel-note">最多 32 条，超出不生效。</div>
+        <div class="panel-note">同步状态只保留在当前进程内；「同步全部」只触发一次，不改变各自的周期。</div>
+      </template>
+
+      <template v-else>
+        <div class="geo-body">
+          <div class="setting-row">
+            <div class="sr-main">
+              <div class="sr-title">启用 GeoIP 匹配</div>
+              <div class="sr-desc">关闭时数据面跳过 GeoIP 表（零开销）</div>
+            </div>
+            <ToggleSwitch v-model="geoEnabled" />
+          </div>
+          <div class="setting-row">
+            <div class="sr-main">
+              <div class="sr-title">默认动作</div>
+              <div class="sr-desc">未命中放行列表时的行为；放行列表为空且默认 DROP 会拦截所有非白名单流量</div>
+            </div>
+            <div class="segmented">
+              <button :class="{ active: geoDefault === 'pass' }" @click="geoDefault = 'pass'">PASS</button>
+              <button :class="{ active: geoDefault === 'drop' }" @click="geoDefault = 'drop'">DROP</button>
+            </div>
+          </div>
+          <div class="grid grid-2" style="margin-top: 12px">
+            <div class="field"><label class="field-label">阻断国家/地区（ISO 代码，逗号分隔）</label><input v-model="countries" class="input mono" placeholder="RU, KP" /></div>
+            <div class="field"><label class="field-label">放行国家/地区（默认 DROP 时生效）</label><input v-model="allowCountries" class="input mono" placeholder="CN, SG" /></div>
+            <div class="field"><label class="field-label">阻断 ASN</label><input v-model="asns" class="input mono" placeholder="4134, 4837" /></div>
+            <div class="field"><label class="field-label">国家 CSV 路径</label><input v-model="csvPath" class="input mono" /></div>
+          </div>
+        </div>
+        <div class="panel-note">CSV 格式 <span class="mono">network,country_iso</span>，支持 IPv4/IPv6 CIDR；最多写入 4096 条 LPM 表项，超出后按文件顺序截断。</div>
       </template>
     </PanelCard>
   </div>
 </template>
+
+<style scoped>
+.geo-body { padding: 16px 18px 4px; }
+</style>

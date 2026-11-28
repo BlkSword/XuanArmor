@@ -80,6 +80,160 @@ html[data-theme="dark"] {
   color-scheme: dark;
 }
 
+/* ==========================================================================
+   配色方案（2026-11-28）——B 方向骨架不变，只换色板
+   --------------------------------------------------------------------------
+   原 v2（#1f4fd8 蓝）保留为默认；?palette=teal|lime|mono 可临时切换预览。
+   A teal  冷灰 + 电光青：监控工具的冷静感，暖色只留给告警
+   B lime  午夜 + 酸绿：深色为主，安全大屏/夜班值守
+   C mono  石墨单色 + 信号红：没有彩色 accent，交互靠墨色，只有危险是红
+   ========================================================================== */
+
+/* ---- A 冷灰 + 电光青 ---- */
+html[data-palette="teal"] {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-sub: #f7f9fa;
+  --surface-hover: #eef2f4;
+  --border: #e1e6eb;
+  --border-strong: #c6d0d8;
+  --grid-line: #eaeff3;
+  --text: #0c1116;
+  --text-2: #48535e;
+  --text-3: #78848f;
+  --accent: #0e8c84;
+  --accent-hover: #0b7670;
+  --accent-soft: #e6f5f3;
+  --danger: #b42318;
+  --danger-soft: #fdf1f0;
+  --warn: #a35a06;
+  --warn-soft: #fdf5e8;
+  --ok: #0b7a58;
+  --ok-soft: #e8f6f0;
+  --violet: #5b4bd6;
+  --violet-soft: #eeecfd;
+}
+html[data-theme="dark"][data-palette="teal"] {
+  --bg: #0a0e12;
+  --surface: #101519;
+  --surface-sub: #0d1216;
+  --surface-hover: #171e24;
+  --border: #1e262e;
+  --border-strong: #2b3742;
+  --grid-line: #161d24;
+  --text: #e6edf3;
+  --text-2: #9fb0bd;
+  --text-3: #6b7885;
+  --accent: #2fd8c8;
+  --accent-hover: #52e5d7;
+  --accent-soft: #0c2b2a;
+  --danger: #ff6b5e;
+  --danger-soft: #2a1512;
+  --warn: #f0a13a;
+  --warn-soft: #2a2011;
+  --ok: #34d399;
+  --ok-soft: #0d2a20;
+  --violet: #a78bfa;
+  --violet-soft: #1d1830;
+}
+
+/* ---- B 午夜 + 酸绿（深色为主）---- */
+html[data-palette="lime"] {
+  --bg: #f5f7f4;
+  --surface: #ffffff;
+  --surface-sub: #f8faf7;
+  --surface-hover: #eef1ec;
+  --border: #e2e7df;
+  --border-strong: #c8d0c3;
+  --grid-line: #ebf0e9;
+  --text: #0d1210;
+  --text-2: #4a534c;
+  --text-3: #7b857d;
+  --accent: #4d7c0f;
+  --accent-hover: #3f660c;
+  --accent-soft: #eef6e2;
+  --danger: #b42318;
+  --danger-soft: #fdf1f0;
+  --warn: #a35a06;
+  --warn-soft: #fdf5e8;
+  --ok: #0b7a58;
+  --ok-soft: #e8f6f0;
+  --violet: #6d28d9;
+  --violet-soft: #f1ebfd;
+}
+html[data-theme="dark"][data-palette="lime"] {
+  --bg: #090b0d;
+  --surface: #101418;
+  --surface-sub: #0d1114;
+  --surface-hover: #161b21;
+  --border: #1d242c;
+  --border-strong: #2b3441;
+  --grid-line: #151a20;
+  --text: #e9eff5;
+  --text-2: #98a5b3;
+  --text-3: #64707d;
+  --accent: #a8e83c;
+  --accent-hover: #bcf25c;
+  --accent-soft: #1a2410;
+  --danger: #ff5f56;
+  --danger-soft: #2b1513;
+  --warn: #f5b93f;
+  --warn-soft: #2b2210;
+  --ok: #3ddc97;
+  --ok-soft: #0d261c;
+  --violet: #c084fc;
+  --violet-soft: #211a2e;
+}
+
+/* ---- C 石墨单色 + 信号红 ---- */
+html[data-palette="mono"] {
+  --bg: #f5f6f7;
+  --surface: #ffffff;
+  --surface-sub: #fafbfb;
+  --surface-hover: #eef0f2;
+  --border: #e3e6e9;
+  --border-strong: #c8ced4;
+  --grid-line: #eceff1;
+  --text: #0b0d0f;
+  --text-2: #4a5158;
+  --text-3: #7b838c;
+  --accent: #111417;
+  --accent-hover: #000000;
+  --accent-soft: #eef0f2;
+  --danger: #c81e1e;
+  --danger-soft: #fbeeee;
+  --warn: #a2620a;
+  --warn-soft: #fbf4e9;
+  --ok: #146b52;
+  --ok-soft: #e9f5f1;
+  --violet: #3f3f46;
+  --violet-soft: #f0f0f2;
+}
+html[data-theme="dark"][data-palette="mono"] {
+  --bg: #0c0d0f;
+  --surface: #131518;
+  --surface-sub: #0f1113;
+  --surface-hover: #1a1d21;
+  --border: #212429;
+  --border-strong: #30353c;
+  --grid-line: #191c20;
+  --text: #e8eaed;
+  --text-2: #a0a6ad;
+  --text-3: #6b7178;
+  --accent: #f2f4f6;
+  --accent-hover: #ffffff;
+  --accent-soft: #23272c;
+  --danger: #ff6b63;
+  --danger-soft: #2a1513;
+  --warn: #e5a13c;
+  --warn-soft: #2a2011;
+  --ok: #4ade80;
+  --ok-soft: #0d2a20;
+  --violet: #a1a1aa;
+  --violet-soft: #23272c;
+}
+
+
 /* ---------------------------------------------------------------- reset */
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #app { height: 100%; }
@@ -743,3 +897,66 @@ input[type="checkbox"] { width: 13px; height: 13px; accent-color: var(--accent);
 .scroll-y::-webkit-scrollbar { width: 6px; height: 6px; }
 .scroll-y::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
 .scroll-y::-webkit-scrollbar-track { background: transparent; }
+
+
+/* ==========================================================================
+   动效（2026-11-28）——借鉴 Inspira UI 的"克制动效"哲学，但零依赖：
+   1. 只动一次、只动 5px：进场用位移+淡入，不用弹跳，避免打断读数；
+   2. 只给"有动作"的元素动：面板入场、主按钮扫光，不给表格行加 hover 位移；
+   3. 尊重 prefers-reduced-motion：系统开启减弱动效时全部关闭。
+   ========================================================================== */
+@keyframes xa-rise-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to   { opacity: 1; transform: none; }
+}
+.page > .panel,
+.page > .kpis,
+.page > .grid {
+  animation: xa-rise-in 0.24s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+.page > :nth-child(2) { animation-delay: 0.02s; }
+.page > :nth-child(3) { animation-delay: 0.05s; }
+.page > :nth-child(4) { animation-delay: 0.08s; }
+.page > :nth-child(5) { animation-delay: 0.11s; }
+.page > :nth-child(6) { animation-delay: 0.14s; }
+
+/* 主按钮扫光：只在 hover/focus 时掠过一道白，不改变按钮配色 */
+.btn-primary { position: relative; overflow: hidden; }
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 32%, rgba(255, 255, 255, 0.22) 48%, transparent 62%);
+  transform: translateX(-130%);
+  transition: transform 0.55s ease;
+  pointer-events: none;
+}
+.btn-primary:hover::after,
+.btn-primary:focus-visible::after { transform: translateX(130%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .page > .panel,
+  .page > .kpis,
+  .page > .grid { animation: none; }
+  .btn-primary::after { display: none; }
+}
+
+
+/* ---------------------------------------------------------------- 待办区（指挥台） */
+.todo-sec { border-bottom: 1px solid var(--border); padding: 14px 0 4px; margin-bottom: 4px; }
+.todo-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.todo-idx { font-family: var(--font-mono); font-size: 10px; color: var(--accent); font-weight: 600; letter-spacing: 0.08em; }
+.todo-h h2 { font-size: 13.5px; margin: 0; font-weight: 700; }
+.todo-note { font-family: var(--font-mono); font-size: 10px; color: var(--text-3); }
+.todo-list { border-top: 1px solid var(--border); }
+.todo-item {
+  display: grid; grid-template-columns: 3px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  padding: 10px 0; border-bottom: 1px solid var(--border);
+}
+.todo-bar { width: 3px; align-self: stretch; background: var(--border-strong); border-radius: 2px; }
+.todo-item.bad .todo-bar { background: var(--danger); }
+.todo-item.warn .todo-bar { background: var(--warn); }
+.todo-item.ok .todo-bar { background: var(--ok); }
+.todo-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.todo-detail { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-3); margin-top: 2px; letter-spacing: 0.01em; }
+.todo-actions { display: flex; gap: 6px; }

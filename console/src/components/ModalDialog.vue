@@ -155,15 +155,43 @@ async function save() {
       if (!form.cidr) throw new Error('请输入 CIDR')
       await api.addWhitelist(form.cidr)
       toast('已添加白名单', form.cidr, 'ok')
-    } else if (modal.kind === 'port-acl') {
-      toast('端口 ACL 需在列表中保存', '请使用访问控制页的保存按钮', 'info')
     } else if (modal.kind === 'l7') {
       if (!form.pattern) throw new Error('请输入特征串')
       const items = await api.l7Patterns()
       await api.saveL7([...items, { pattern: form.pattern, mask: form.mask || undefined }])
       toast('已新增 L7 指纹', form.pattern, 'ok')
     } else if (modal.kind === 'project') {
-      toast('防护项目已保存', form.name, 'ok')
+      // v0.5.5：这里以前只弹 toast，实际没有落库（新增/编辑项目都是假的）。
+      const name = form.name.trim()
+      if (!name) throw new Error('请输入项目名称')
+      const targets = form.target.split(',').map((s) => s.trim()).filter(Boolean)
+      if (!targets.length) throw new Error('至少填写一个目标 IP / CIDR')
+      const port = Number(String(form.port || form.dport || '').trim() || 0)
+      const next = {
+        name,
+        description: form.description.trim(),
+        protocol: form.protocol || 'tcp',
+        dport: String(port),
+        target_ips: targets,
+        action: (form.actionMode || 'defend') as 'defend' | 'pass' | 'drop',
+        enabled_modules: [...form.modules],
+        enabled: true,
+      }
+      // 名称是主键：编辑时必须按**原名称**定位，否则改名会变成“新增一条 + 留下旧条目”。
+      const original = String(modal.payload?.name || '').trim()
+      const list = await api.projects()
+      if (list.some((p) => p.name === name && p.name !== original)) {
+        throw new Error('已存在同名项目：' + name)
+      }
+      const at = list.findIndex((p) => p.name === (original || name))
+      if (at >= 0) list[at] = { ...list[at], ...next }
+      else list.push(next)
+      await api.saveProjects(list)
+      if (at >= 0 && original && original !== name) {
+        toast('防护项目已重命名', original + ' → ' + name, 'ok')
+      } else {
+        toast(at >= 0 ? '防护项目已更新' : '防护项目已新增', name, 'ok')
+      }
     }
     window.dispatchEvent(new CustomEvent('xuanarmor:saved', { detail: modal.kind }))
     closeModal()

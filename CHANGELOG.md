@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased — 控制台信息架构 v3 与回看分析
+
+### 新增
+
+- **控制台按任务重新分组**：导航从「监控 / 防护 / 策略 / 系统」改为「指挥 / 调查 / 拦截 / 平台」，
+  12 个页面收敛为 10 个（新增「分析」，合并出「名单 / 规则 / 编排」），旧路径
+  `/access`、`/geoip`、`/l7`、`/modules`、`/projects`、`/hub` 全部重定向。页面骨架统一为
+  「标签页 + 工具条 + 批量条 + 表格 + 详情面板」。
+- **分析页（回看）**：短窗口（15m/1h/6h/24h）走 10s 采样，长窗口（7d/30d）走新增的
+  `GET /api/metrics/rollup?hours=` 小时桶；拦截原因按「区间增量占比」呈现，附窗口合计、
+  事件来源/命中规则/被攻击端口与 CSV 导出。
+- **时序指标补齐**：`MetricPoint` 增加 `port_rate_blocked`、`fragment_blocked`、
+  `conn_track_blocked`、`tcp_rst_sent` 与四个信任分瞬时值，并在 `TimeSeriesWindow` 内新增
+  保留 30 天的小时 rollup 环。
+- **威胁情报 feed 列表**：新增 `GET /api/threat-intel`，返回配置里的 feed 与进程内最近同步状态
+  （时间、新增数、跳过数、错误），名单页新增「情报源」标签页与「同步全部」。
+- **全局交互**：时间范围统一由 `stores/app` 持有并写进 URL（`?range=6h`）；`g` 前缀跳页；
+  ⌘K 支持 IP 直达（详情抽屉 / 封禁 1 小时 / 在事件里筛选）与当前 TOP 攻击源；攻击事件页支持
+  `j/k/x/b/Enter` 与 `?ip=` 深链；设置页新增「外观」（主题 + 4 套配色）。
+- **配色与动效**：默认切到冷灰 + 电光青（另有深色酸绿、石墨单色、经典蓝可切），动效全部手写零依赖
+  （KPI 数字滚动、面板入场、主按钮扫光），并在 `prefers-reduced-motion` 下关闭。
+
+### 修复
+
+- **新增/编辑防护项目完全不落库**：弹窗只弹 toast；现在组装 `ProtectionProject` 后合并保存，
+  并按**原名称**定位条目，改名不再留下旧条目（重名在入口拒绝）。
+- **防护项目启停开关无效**：后端结构本就缺 `enabled` 字段，前端传了也被 serde 丢弃；
+  现在补字段，停用项目只保留配置、不写入数据面 map。
+- **端口 ACL 弹窗是空壳**且无调用方、节点页「详情」是无 `@click` 的死按钮：前者删除，后者换成复制地址。
+- **切换页面后对象抽屉不关闭**，会盖住新页面的工具条。
+- **LineChart 空序列产生 `L…Z` 非法路径**，导致面积图整条丢失。
+- **clippy `-D warnings` 失败**：移除 `xuanarmor` 中未使用的 `time` 依赖（`Cargo.lock` 同步）。
+
+### 测试
+
+- `console/scripts/wiring.mjs` 扩到 **33 项断言**（新 IA 页面、页签、深链、抽屉、配色、rollup、
+  情报源、默认色板），并在测试机上跑通：`ok: true`、`pageErrors: 0`。
+- 新增 `test_validate_projects_rejects_duplicate_names`；全量 `cargo fmt/clippy/test` 与 eBPF 构建通过。
+
 ## Unreleased — v0.5.5 审阅缺陷修复
 
 > 来源：2026-11-26 全量代码审阅（docs/review-issues-2026-11.md）。

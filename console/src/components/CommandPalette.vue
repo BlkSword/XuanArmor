@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { commandOpen, refresh, searchSeed, cycleTheme, toast } from '../stores/app'
+import { commandOpen, refresh, searchSeed, cycleTheme, store, toast } from '../stores/app'
 import { navGroups } from '../router'
-import { openModal } from '../stores/ui'
+import { openDrawer, openModal } from '../stores/ui'
+import { api } from '../api/client'
 
 interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }
 const router = useRouter()
@@ -24,17 +25,53 @@ const baseCommands = computed<Cmd[]>(() => {
   return cmds
 })
 
+/**
+ * 对象搜索（2026-11-28）：⌘K 不再只跳页面。
+ * 输入 IP 时给出「看详情（抽屉）/ 封禁 1 小时 / 在事件里筛选」三个直达动作；
+ * 空查询时把当前 TOP 攻击源直接列出来，点一下就开抽屉——这是在列表之外最快的入口。
+ */
+const IP_RE = /^(\d{1,3}\.){3}\d{1,3}$/
+
 const commands = computed<Cmd[]>(() => {
   const seed = searchSeed.value.trim()
   const needle = q.value.trim().toLowerCase()
   const list = [...baseCommands.value]
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(seed)) {
-    list.unshift({ id: 'block-seed', group: '快捷', label: `封禁 ${seed}`, hint: '回车', run: () => openModal('封禁 IP', 'block-ip', { ip: seed }) })
-    list.unshift({ id: 'detail-seed', group: '快捷', label: `查看 ${seed} 详情`, hint: '详情', run: () => router.push('/attacks') })
+
+  for (const target of [seed, q.value.trim()]) {
+    if (!IP_RE.test(target)) continue
+    const ip = target
+    list.unshift(
+      { id: 'block-' + ip, group: '对象', label: '封禁 ' + ip + ' 1 小时', hint: '写操作', run: () => { void blockIp(ip) } },
+      { id: 'filter-' + ip, group: '对象', label: '在攻击事件中筛选 ' + ip, hint: '跳转', run: () => router.push({ path: '/attacks', query: { ip } }) },
+      { id: 'open-' + ip, group: '对象', label: '查看 ' + ip + ' 详情', hint: '抽屉', run: () => openDrawer('IP 详情', 'ip', { ip, count: 0 }) },
+    )
+    break
+  }
+
+  if (!needle) {
+    const top = (store.stats?.top_attackers || []).slice(0, 5)
+    for (const a of top) {
+      list.push({
+        id: 'atk-' + a.ip,
+        group: '攻击源 · 当前 TOP',
+        label: a.ip,
+        hint: a.count.toLocaleString() + ' 次',
+        run: () => openDrawer('IP 详情', 'ip', { ip: a.ip, count: a.count }),
+      })
+    }
   }
   if (!needle) return list
   return list.filter((c) => (c.label + c.group + (c.hint || '')).toLowerCase().includes(needle))
 })
+
+async function blockIp(ip: string) {
+  try {
+    await api.block(ip, 3600)
+    toast('已封禁', ip + ' · 1 小时', 'ok')
+  } catch (e) {
+    toast('封禁失败', String(e), 'danger')
+  }
+}
 
 watch(commandOpen, async (v) => {
   if (!v) return

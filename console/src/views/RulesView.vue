@@ -1,104 +1,198 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import PanelCard from '../components/PanelCard.vue'
-import KpiCard from '../components/KpiCard.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
-import type { ProtectionProject } from '../api/types'
+import { openModal } from '../stores/ui'
+import type { L7Pattern, PortAclEntry } from '../api/types'
 
-interface HubNode { name: string; ip: string; version: string; status: string; policies: number; last_seen: string }
+type Tab = 'acl' | 'l7'
+const tab = ref<Tab>('acl')
 
-const projects = ref<ProtectionProject[]>([])
-const nodes = ref<HubNode[]>([])
-const hub = ref({ connected: false, url: '—' })
-const syncing = ref(false)
+/* ── 端口 ACL ───────────────────────────────────────────── */
+const acls = ref<PortAclEntry[]>([])
+const aclBusy = ref(false)
+const aclDirty = ref(false)
 
-const onlineNodes = computed(() => nodes.value.filter((n) => n.status === 'online').length)
-const ruleCount = computed(() => projects.value.length)
-
-onMounted(async () => {
-  projects.value = await api.projects()
-  const status = await api.hubStatus().catch(() => null)
-  let configured = false
-  if (status && typeof status === 'object') {
-    const s = status as Record<string, unknown>
-    configured = !!(s.configured ?? s.enabled)
-    hub.value = {
-      connected: !!(s.connected ?? s.hub_connected),
-      url: String(s.active_url || s.url || s.hub_url || '—'),
-    }
+async function loadAcl() {
+  acls.value = await api.portAcl()
+  aclDirty.value = false
+}
+function addAcl() {
+  if (acls.value.length >= 32) {
+    toast('已达上限', '端口 ACL 最多 32 条', 'warn')
+    return
   }
-  const remote = configured ? await api.hubNodes().catch(() => null) : null
-  if (Array.isArray(remote) && remote.length) {
-    nodes.value = remote.map((n: Record<string, unknown>) => ({
-      name: String(n.node_name ?? n.name ?? '—'),
-      ip: String(n.ip ?? n.address ?? '—'),
-      version: String(n.version ?? '—'),
-      status: String(n.status ?? 'online'),
-      policies: Number(n.policies ?? n.policy_count ?? 0),
-      last_seen: n.last_seen ? String(n.last_seen) : n.last_seen_s ? `${n.last_seen_s}s` : '—',
-    }))
-  }
-})
-async function sync() {
-  syncing.value = true
+  acls.value.push({ protocol: 'tcp', dport: '443', action: 'accept' })
+  aclDirty.value = true
+}
+function removeAcl(i: number) {
+  acls.value.splice(i, 1)
+  aclDirty.value = true
+}
+async function saveAcl() {
+  aclBusy.value = true
   try {
-    await api.hubStatus()
-    toast('规则包同步已触发', '已向 Hub 查询最新策略', 'ok')
-  } catch (e) {
-    toast('同步失败', String(e), 'danger')
+    await api.savePortAcl(acls.value)
+    aclDirty.value = false
+    toast('端口 ACL 已保存', acls.value.length + ' 条规则', 'ok')
   } finally {
-    syncing.value = false
+    aclBusy.value = false
   }
 }
+
+/* ── L7 指纹 ────────────────────────────────────────────── */
+const patterns = ref<L7Pattern[]>([])
+const probe = ref('GET /api/stats HTTP/1.1')
+const saved = ref(false)
+const byteLen = (s: string) => new TextEncoder().encode(s).length
+const first8 = (s: string) => s.slice(0, 8)
+
+async function loadL7() {
+  patterns.value = await api.l7Patterns()
+}
+function match(p: L7Pattern) {
+  if (!p.pattern) return false
+  const a = new TextEncoder().encode(probe.value.padEnd(8, '\0')).slice(0, 8)
+  const b = new TextEncoder().encode(p.pattern.padEnd(8, '\0')).slice(0, 8)
+  const mask = p.mask ? new TextEncoder().encode(p.mask.padEnd(8, '\0')).slice(0, 8) : new Uint8Array(8).fill(0xff)
+  for (let i = 0; i < 8; i++) if ((a[i] & mask[i]) !== (b[i] & mask[i])) return false
+  return true
+}
+async function saveL7() {
+  try {
+    await api.saveL7(patterns.value.filter((p) => p.pattern))
+    saved.value = true
+    toast('L7 指纹已保存', patterns.value.length + ' 条规则', 'ok')
+    setTimeout(() => (saved.value = false), 1500)
+  } catch (e) {
+    toast('保存失败', String(e), 'danger')
+  }
+}
+function removePattern(i: number) {
+  patterns.value.splice(i, 1)
+}
+
+onMounted(() => {
+  loadAcl()
+  loadL7()
+})
+// 任一页签的操作可能改动另一侧计数，切回时刷新
+watch(tab, (t) => {
+  if (t === 'acl') loadAcl()
+  else loadL7()
+})
 </script>
 
 <template>
   <div class="page">
     <div class="page-head">
-      <div class="page-title">规则与 Hub</div>
-      <div class="page-meta">Hub 节点与策略同步状态</div>
+      <div class="page-title">规则</div>
+      <div class="page-meta">
+        端口 ACL <span class="mono">{{ acls.length }} / 32</span> · L7 指纹
+        <span class="mono">{{ patterns.length }} / 8</span>
+      </div>
       <div class="page-actions">
-        <button class="btn btn-primary btn-sm" :disabled="syncing" @click="sync">{{ syncing ? '同步中…' : '同步规则包' }}</button>
+        <template v-if="tab === 'acl'">
+          <span v-if="aclDirty" class="state warn"><span class="dot warn"></span>未保存</span>
+          <button class="btn btn-sm" @click="addAcl">新增规则</button>
+          <button class="btn btn-primary btn-sm" :disabled="aclBusy" @click="saveAcl">保存</button>
+        </template>
+        <template v-else>
+          <span class="state" :class="patterns.length >= 8 ? 'warn' : 'ok'">
+            <span class="dot" :class="patterns.length >= 8 ? 'warn' : 'ok'"></span>{{ patterns.length }} / 8
+          </span>
+          <button class="btn btn-sm" @click="openModal('新增 L7 指纹', 'l7')">新增</button>
+          <button class="btn btn-primary btn-sm" @click="saveL7">保存</button>
+        </template>
       </div>
     </div>
 
-    <div class="kpis">
-      <KpiCard
-        label="Hub 连接"
-        :value="hub.connected ? '已连接' : '未连接'"
-        format="raw"
-        :tone="hub.connected ? 'ok' : 'warn'"
-        :foot="hub.url"
-      />
-      <KpiCard label="在线节点" :value="`${onlineNodes} / ${nodes.length}`" format="raw" foot="心跳间隔 10s" />
-      <KpiCard label="防护项目" :value="ruleCount" format="int" foot="本地项目数" />
-    </div>
-
-    <PanelCard title="节点列表" sub="Hub 侧的 XuanArmor 节点与策略版本" flush>
-      <div class="table-wrap">
-        <table class="dt">
-          <thead><tr><th>节点</th><th>地址</th><th>版本</th><th class="col-num">策略数</th><th>最近心跳</th><th>状态</th><th class="col-actions">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="n in nodes" :key="n.name">
-              <td class="cell-main">{{ n.name }}</td>
-              <td class="mono">{{ n.ip }}</td>
-              <td class="mono muted">v{{ n.version }}</td>
-              <td class="col-num mono">{{ n.policies }}</td>
-              <td class="muted mono">{{ n.last_seen }}</td>
-              <td>
-                <span class="state" :class="n.status === 'online' ? 'ok' : 'warn'">
-                  <span class="dot" :class="n.status === 'online' ? 'ok' : 'warn'"></span>
-                  {{ n.status === 'online' ? '在线' : '延迟' }}
-                </span>
-              </td>
-              <td class="col-actions"><div class="row-actions"><button class="btn btn-sm">详情</button></div></td>
-            </tr>
-            <tr v-if="!nodes.length"><td colspan="7" class="empty"><div class="title">未配置 Hub</div>在节点配置中启用 [hub] 后此处显示集群节点</td></tr>
-          </tbody>
-        </table>
+    <PanelCard flush>
+      <div class="tabs">
+        <button class="tab" :class="{ active: tab === 'acl' }" @click="tab = 'acl'">
+          端口 ACL <span class="nav-badge">{{ acls.length }}</span>
+        </button>
+        <button class="tab" :class="{ active: tab === 'l7' }" @click="tab = 'l7'">
+          L7 指纹 <span class="nav-badge">{{ patterns.length }}</span>
+        </button>
       </div>
+
+      <template v-if="tab === 'acl'">
+        <div class="table-wrap">
+          <table class="dt">
+            <thead><tr><th style="width: 160px">协议</th><th style="width: 180px">目的端口</th><th style="width: 180px">动作</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="(a, i) in acls" :key="i">
+                <td>
+                  <select v-model="a.protocol" class="select" style="width: 120px" @change="aclDirty = true">
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                    <option value="icmp">ICMP</option>
+                  </select>
+                </td>
+                <td><input v-model="a.dport" class="input mono" inputmode="numeric" placeholder="443" @input="aclDirty = true" /></td>
+                <td>
+                  <select v-model="a.action" class="select" style="width: 140px" @change="aclDirty = true">
+                    <option value="accept">ACCEPT（放行）</option>
+                    <option value="deny">DENY（丢弃）</option>
+                  </select>
+                </td>
+                <td class="col-actions">
+                  <div class="row-actions"><button class="btn btn-sm" @click="removeAcl(i)">删除</button></div>
+                </td>
+              </tr>
+              <tr v-if="!acls.length"><td colspan="4" class="empty"><div class="title">暂无端口 ACL</div>最多 32 条；空表时数据面跳过匹配</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-note">按协议 + 目的端口匹配，先于黑名单之外的其余模块；最多 32 条，超出不生效。</div>
+      </template>
+
+      <template v-else>
+        <div class="l7-body">
+          <div class="table-wrap">
+            <table class="dt">
+              <thead><tr><th style="width: 46px">#</th><th>特征串</th><th>掩码</th><th class="col-num">字节长度</th><th>在线探测</th><th class="col-actions">操作</th></tr></thead>
+              <tbody>
+                <tr v-for="(p, i) in patterns" :key="i">
+                  <td class="muted mono">{{ i + 1 }}</td>
+                  <td><input v-model="p.pattern" class="input mono" placeholder="GET /" /></td>
+                  <td><input v-model="p.mask" class="input mono" placeholder="全匹配" /></td>
+                  <td class="col-num mono muted">{{ byteLen(p.pattern) }} B</td>
+                  <td>
+                    <span class="state" :class="match(p) ? 'danger' : ''">
+                      <span class="dot" :class="match(p) ? 'danger' : ''"></span>{{ match(p) ? '命中' : '不命中' }}
+                    </span>
+                  </td>
+                  <td class="col-actions">
+                    <div class="row-actions"><button class="btn btn-sm" @click="removePattern(i)">删除</button></div>
+                  </td>
+                </tr>
+                <tr v-if="!patterns.length"><td colspan="6" class="empty"><div class="title">暂无指纹</div>添加后 L7 模块才会扫描载荷</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="probe">
+            <div class="field">
+              <label class="field-label">在线探测 · 载荷样本（不会下发数据面）</label>
+              <textarea v-model="probe" class="input mono" rows="3"></textarea>
+            </div>
+            <div class="detail-grid" style="margin-top: 10px">
+              <div class="detail-cell"><div class="dc-label">字节数</div><div class="dc-value mono">{{ byteLen(probe) }}</div></div>
+              <div class="detail-cell"><div class="dc-label">前 8 字节</div><div class="dc-value mono">{{ first8(probe) }}</div></div>
+              <div class="detail-cell"><div class="dc-label">保存状态</div><div class="dc-value">{{ saved ? '已保存' : '未保存' }}</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel-note">仅匹配 TCP 载荷前 8 字节，不支持分段重组；同一时刻最多 8 条。</div>
+      </template>
     </PanelCard>
-
   </div>
 </template>
+
+<style scoped>
+.l7-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0; }
+.l7-body > .table-wrap { border-right: 1px solid var(--line, #e6e6e6); }
+.probe { padding: 14px 16px; }
+</style>

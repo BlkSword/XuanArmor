@@ -75,11 +75,18 @@
   NAPI 预算，native 用网卡中断亲和性 + NAPI 预算；原值写入 `<store_path 目录>/tune-state.json`，
   `--revert` 完整还原，`--dry-run` 只打印计划。
 - `config.rs`：`/etc/xuanarmor/config.toml` 的解析、默认值与校验。
-- `control.rs`：封装所有 eBPF Map 操作、配置热加载、持久化规则恢复。
+- `control.rs`：封装所有 eBPF Map 操作、配置热加载、持久化规则恢复（2056 → 1455 行）。
+- `control_maps.rs`：把配置同步进 BPF map（L7 指纹 / 防护项目 / 端口 ACL / 白名单 / 黑名单 /
+  GeoIP LPM Trie），从 `control.rs` 拆出（P2-16）。
 - `state.rs`：内存中的统计状态（PPS/DPS、Top 攻击源、Trust Score 分布等）。
 - `event_consumer.rs`：消费 eBPF Ring Buffer 事件。
 - `web.rs`：axum HTTP 服务（控制台静态资源、REST API、Prometheus `/metrics`、审计 SSE）；
   v0.5.2 起监听器使用 `SO_REUSEPORT` 并支持优雅关闭。
+- `http_layers.rs`：HTTP 通用层（请求日志、1 MiB 请求体上限、响应 gzip、安全响应头、
+  统一 JSON 错误类型），从 `web.rs` 拆出（P2-16）。
+- `node_stats.rs`：`/api/stats` 快照与 Prometheus `/metrics` 渲染，从 `web.rs` 拆出。
+- `api_rate_limit.rs`：全局 API 令牌桶限流（按源 IP；默认 200 req/s、突发 400，
+  超限 429 + `Retry-After`；`XUANARMOR_API_RATE_LIMIT` 可调，0 关闭）。
 - `apictl.rs`：上游编排 API（v0.5.3）：`/api/version`、`/api/openapi.json`、
   `/api/config/validate`、`/api/policy`（读取/原子下发，支持 dry-run 与 `Idempotency-Key`）、
   `/api/events`（游标）与 `/api/events/stream`（SSE）、`/api/tokens`（多 Token 管理）。
@@ -106,15 +113,34 @@
 
 Web 控制台前端是**独立的 Vue 3 + TypeScript 工程**，位于 `console/`（Vite 6 + `vite-plugin-singlefile` 构建为**单文件 HTML**），构建产物 `console/dist/index.html` 复制到 `xuanarmor/web/app.html`，由 `web.rs` 通过 `include_str!("../web/app.html")` 嵌入二进制：
 
-- `console/src/views/`：12 个页面（overview / attacks / packets / audit / modules / access / l7 / projects / geoip / rules / settings / login），单文件 hash 路由，无服务端 fallback。
+- `console/src/views/`：11 个页面（overview / analytics / attacks / packets / audit / lists / rules / orchestrate / nodes / settings / login），单文件 hash 路由，无服务端 fallback。导航按任务分 4 组（指挥 / 调查 / 拦截 / 平台），页面骨架统一为「标签页 + 工具条 + 批量条 + 表格 + 详情面板」；旧路径（`/access`、`/geoip`、`/l7`、`/modules`、`/projects`、`/hub`）重定向到新页面。架构说明见 `design/console-v3/IA.md`。
+- `/analytics`（分析，v0.5.5）是唯一的**回看**页，短窗口（≤24h）走 10s 采样、长窗口（7d/30d）走
+  `/api/metrics/rollup?hours=` 的小时桶（`timeseries.rs` 里 30 天环形，桶内存增量、API 累加成累计值，
+  前端逻辑与 series 一致）。时序点自 v0.5.5 起还带 `port_rate_blocked` / `fragment_blocked` /
+  `conn_track_blocked` / `tcp_rst_sent` 与四个信任分瞬时值。`/api/metrics/series` 的 24h 环形缓冲（10s 采样，
+  按时长自动降采样）提供流量/拦截率趋势；每个时序点带的 `*_blocked` 累计计数在**前端相邻两点相减**
+  得到区间增量（后端降采样保留桶内最后一个累计值，所以差分准确），用于「拦截原因构成」与窗口合计；
+  事件构成与 Top 来源取 `/api/attack-events` 的服务端窗口（最多 1000 条）。可导出 CSV。
 - `console/src/api/`：`client.ts` 统一 HTTP 封装（live / mock 自适应、字段归一化）、`mock.ts` 演示数据、`types.ts` DTO。
 - `console/src/components/`：自研组件（TopBar / SideNav / KpiCard / PanelCard / LineChart / BarList / Sparkline /
   SlideDrawer / ModalDialog / CommandPalette / ToastHost / ToggleSwitch / TagPill）。
   **图表不使用第三方库**：`LineChart`（SVG 折线/面积 + 悬停十字线）、`BarList`（横向条形）、
-  `Sparkline` 均为手写 SVG，单文件产物 239KB（gzip 80KB），此前含 ECharts 时为 1.26MB。
-- `console/src/styles/app.css`：设计系统 v2「高效商业控制台」——结构用线不用影、颜色只表达状态、
+  `Sparkline` 均为手写 SVG，单文件产物 302KB（gzip 101KB），此前含 ECharts 时为 1.26MB。
+  动效全部手写、零依赖（KPI 数字滚动、面板入场、主按钮扫光），并在 `prefers-reduced-motion` 下关闭。
+- `console/src/styles/app.css`：设计系统——结构用线不用影、颜色只表达状态、
   数字等宽右对齐、行高 34px 的密度优先布局；浅/深两套 token（`html[data-theme=dark]`），
   `store.theme` 支持 system/light/dark，`?theme=dark|light` 可临时覆盖。
+  配色为 `html[data-palette]` 覆盖层（2026-11-28 起默认 `teal` 冷灰+电光青；另有 `lime` 深色酸绿、
+  `mono` 石墨单色，`classic` 回退到旧 v2 蓝）。设置页「外观」可切换主题与配色（写 localStorage），
+  `?palette=...` 只做当前页面临时覆盖。
+- 威胁情报 feed 列表（v0.5.5）：`GET /api/threat-intel` 返回配置里的 feed 与进程内最近同步状态
+  （`last_sync_ns`/`last_added`/`last_skipped`/`last_error`），名单页「情报源」据此展示；此前只有
+  `POST /api/threat-intel/sync`，控制台只能显示一个数量。防护项目新增 `enabled` 字段（停用只保留配置、
+  不写入数据面 map），并校验名称非空且唯一（改名按原名称定位，不会留下旧条目）。
+- 全局交互（v0.5.5）：时间范围 15m/1h/6h/24h 由 `stores/app` 统一持有并写进 URL（`?range=6h`），
+  总览与分析页共用同一窗口；`g` 前缀跳页（`g o/a/e/p/u/l/r/n/s`）、`⌘K`/Ctrl+K 全局搜索（IPO 对象直达
+  抽屉或封禁）、`/` 打开搜索、`r` 刷新；`/attacks` 内 `j/k` 移动、`x` 选择、`b` 封禁、`Enter` 详情。
+  路由切换会自动关闭对象抽屉。
 - `console/design-preview/`：设计原型 `prototype.html` 与页面截图（非构建产物）。
 - `console/src/stores/`、`console/src/router/`：状态管理与路由导航分组。
 - 认证：登录后由后端下发 `xuanarmor-token` HttpOnly Cookie；**前端不得把令牌写入 localStorage**（v0.4.8 起已移除该行为）。
@@ -148,7 +174,8 @@ Web 控制台前端是**独立的 Vue 3 + TypeScript 工程**，位于 `console/
 - `lib.rs`：`#[repr(C)]` 的共享结构体，如 `IpKey`、`DropEvent`、`BlockEntry`、`GlobalStats`、规则 ID 常量等。
 - `pure.rs`：无副作作用工具函数。
 
-通过 `userspace` feature 启用 `aya` 与 `serde` 派生。
+Feature 拆分：`serde`（仅 serde 派生，Hub 使用，不拉 aya → 可在 Windows/CI 直接编译检查）；
+`userspace`（= `serde` + aya `Pod` 实现，节点用户态使用）；eBPF 侧不启用任何 feature（`no_std`）。
 
 ### 3.4 `xuanarmor-hub`（分布式策略聚合中心）
 
@@ -163,7 +190,10 @@ Web 控制台前端是**独立的 Vue 3 + TypeScript 工程**，位于 `console/
 - `store.rs`：基于 redb 的策略存储。
 - `models.rs`：Hub 数据模型。
 - `feed.rs`：Hub 统一下发威胁情报 feed。
-- `limiter.rs`：API 速率限制。
+- `limiter.rs`：API 令牌桶限流。按**认证身份**分桶（master token 下按源 IP），
+  带空闲淘汰与容量上限；`GET /health` 为无认证存活检查。
+- `audit.rs`：Hub 审计落盘（JSON Lines + sha256 哈希链，`GET /api/v1/audit/verify` 校验），
+  `--audit-log` 指定路径、`--no-audit` 关闭。
 
 ---
 
@@ -249,7 +279,9 @@ cargo xtask test
 cargo test --workspace --exclude xuanarmor-ebpf
 ```
 
-> `tests/integration_tests.rs` 当前为占位；真实集成测试通过下方 shell 脚本在 netns 中运行。
+> 集成测试全部是 root + Linux netns 的 shell 脚本（索引见 `tests/README.md`）。原先的
+> `tests/integration_tests.rs`（`assert!(true)`，且不属于任何 crate、`cargo test` 从未编译）
+> 已于 2026-11 删除。
 
 ### 6.2 集成测试（需要 root + Linux）
 
@@ -519,6 +551,6 @@ sync_rules_enabled = true
 - [x] 新增 Crate、模块或二进制。
 - [x] 新增 CLI 子命令或配置段。
 - [ ] 改变构建命令、目标平台或发布产物。
-- [ ] 改变测试方式（新增集成测试脚本、CI 步骤）。
+- [x] 改变测试方式（新增集成测试脚本、CI 步骤；见 `tests/README.md`）。
 - [ ] 改变安全模型（认证方式、capability、持久化路径）。
 - [ ] 改变部署方式（systemd、Docker、Hub）。

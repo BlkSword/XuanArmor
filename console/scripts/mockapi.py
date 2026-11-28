@@ -44,8 +44,26 @@ MAP_USAGE = {
     "sampled_ns": 86400000000000,
 }
 AUDIT_VERIFY = {"ok": True, "checked": 60, "first_bad_seq": None, "path": "/var/log/xuanarmor/audit.log"}
-SERIES = [{"timestamp": 1791180000 + i * 60, "pps": 900000 + i * 1000, "dps": 20000 + i * 10,
-           "timestamp_ns": (1791180000 + i * 60) * 1000000000} for i in range(60)]
+def _series():
+    """60 个采样点：速率用 pps/dps，逐原因用单调累计计数（分析页做差分）。"""
+    rows = []
+    for i in range(60):
+        ts = 1791180000 + i * 60
+        rows.append({
+            "timestamp": ts,
+            "timestamp_ns": ts * 1000000000,
+            "pps": 900000 + i * 1000,
+            "dps": 20000 + i * 10 + (3000 if 20 <= i < 30 else 0),
+            "blacklist_blocked": 9800000 + i * 1500,
+            "rate_limited": 1200000 + i * 210 + (120 if 20 <= i < 30 else 0),
+            "syn_flood_blocked": 1876000 + i * 95,
+            "l7_blocked": 344000 + i * 60,
+            "udp_flood_blocked": 30000 + i * 12,
+            "geoip_blocked": 402000 + i * 18,
+        })
+    return rows
+
+SERIES = _series()
 MODULES = {"modules": [
     {"id": "syn_flood", "name": "SYN Flood 防护", "category": "DDoS", "description": "SYN cookie", "enabled": True, "stats_key": "syn_flood_blocked", "editable_fields": [{"id": "enabled", "type": "switch", "label": "启用防护", "value": True}]},
     {"id": "rate_limit", "name": "速率限制 / CC 防护", "category": "访问控制", "description": "令牌桶", "enabled": True, "stats_key": "rate_limited", "editable_fields": [{"id": "enabled", "type": "switch", "label": "启用限速", "value": True}, {"id": "threshold", "type": "number", "label": "阈值", "value": 200}]},
@@ -83,7 +101,37 @@ IP_DETAIL = {"ip": "203.0.113.9", "blacklisted": True, "hit_count": 9812443, "tr
              "recent_samples": [{"timestamp_ns": 1791180000000000000, "src_ip": "203.0.113.9", "dst_ip": "172.23.83.42", "src_port": 40001, "dst_port": 80, "protocol": 6, "action": 1, "rule_id": 1, "packet_len": 74}]}
 IP_SERIES = {"ip": "203.0.113.9", "series": [{"timestamp": 1791180000 + i * 60, "drop_count": 100 + i, "pass_count": 2} for i in range(10)]}
 
-ROUTES = {"/api/stats": STATS, "/api/metrics/series": {"series": SERIES}, "/api/protection-modules": MODULES,
+def _rollup():
+    """小时桶（累计值），供分析页 7d/30d 回看验证。"""
+    rows = []
+    black, rate = 9800000, 1200000
+    for i in range(24):
+        black += 1500 * 360
+        rate += 210 * 360
+        ts = 1791180000 + i * 3600
+        rows.append({
+            "timestamp": ts, "timestamp_ns": ts * 1000000000,
+            "pps": 900000, "dps": 22000, "has_data": True,
+            "blacklist_blocked": black, "rate_limited": rate,
+            "syn_flood_blocked": 1876000 + i * 34000, "l7_blocked": 344000 + i * 21600,
+            "udp_flood_blocked": 30000 + i * 4300, "geoip_blocked": 402000 + i * 6400,
+            "port_rate_blocked": 512000 + i * 9000, "fragment_blocked": 23000 + i * 400,
+            "conn_track_blocked": 218000 + i * 3800, "tcp_rst_sent": 88000 + i * 900,
+        })
+    return rows
+
+ROLLUP = {"buckets": _rollup(), "hours": 168, "count": 24}
+THREAT_INTEL = {"items": [
+    {"name": "spamhaus-drop", "url": "https://www.spamhaus.org/drop/drop.txt", "interval_s": 3600,
+     "action": "drop", "category": "botnet", "confidence": 90,
+     "last_sync_ns": 1791183600000000000, "last_added": 1240, "last_skipped": 12,
+     "last_ok": True, "last_error": None},
+    {"name": "internal-feed", "url": "https://intel.example.com/blocklist.txt", "interval_s": 7200,
+     "action": "drop", "category": None, "confidence": 70,
+     "last_sync_ns": 0, "last_added": 0, "last_skipped": 0,
+     "last_ok": False, "last_error": "connect timeout"},
+], "count": 2}
+ROUTES = {"/api/stats": STATS, "/api/metrics/series": {"series": SERIES}, "/api/metrics/rollup": ROLLUP, "/api/threat-intel": THREAT_INTEL, "/api/protection-modules": MODULES,
           "/api/attack-events": EVENTS, "/api/packets": PACKETS, "/api/audit": AUDIT, "/api/blacklist": BLACKLIST,
           "/api/whitelist": WHITELIST, "/api/port-acl": ACL, "/api/l7-patterns": L7, "/api/protection-projects": PROJECTS,
           "/api/config": CONFIG, "/api/hub/status": HUB_STATUS, "/api/hub/proxy/nodes": HUB_NODES,
