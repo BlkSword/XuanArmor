@@ -1,5 +1,153 @@
 # Changelog
 
+## Unreleased — v0.5.5 审阅缺陷修复
+
+> 来源：2026-11-26 全量代码审阅（docs/review-issues-2026-11.md）。
+> 本版集中修复 P0/P1/P2 共 20 项缺陷，并补齐 CI 集成测试与发布前测试门禁。
+
+### 修复 — P0（数据面 / 认证）
+
+- **TCP 端口聚合限速在默认配置下对 SYN 不可达**（P0-1）：IPv4 + SYN Proxy 开启时，
+  check_tcp_drop 的 SYN Proxy 分支无论是否挑战都会直接返回，位于其后的端口聚合限速
+  永远执行不到。而伪造随机源的 SYN（每源都低于挑战阈值）恰好只能靠端口维度兜底，
+  v0.5.0 宣称的「唯一兜底」实际失效。现在端口限速检查前移到 SYN Proxy 分支之前，
+  覆盖全部 TCP；v050_features_test.sh 用例 6 恢复有效。
+- **控制台「重置令牌」是纯前端伪造**（P0-2）：旧实现本地生成随机串并提示「已重置」，
+  既没调用 POST /api/auth/reset-token，还把本地令牌改成无效值导致后续 401。
+  现在调用真实 API（轮换 + 写回 config.toml + 刷新 HttpOnly Cookie），
+  确认弹窗说明影响面，明文令牌不再下发浏览器。
+- **前端明文 Bearer 覆盖 HttpOnly Cookie**（P0-3）：登录后把明文令牌留在内存并随请求发送
+  Authorization: Bearer，后端 header 优先，HttpOnly 防护被前端自己绕过。
+  浏览器侧现在只依赖 Cookie：删除内存令牌与 Authorization 注入，登录成功后清空输入框。
+  CLI/TUI/Hub 的 Bearer 认证不受影响。
+
+### 修复 — P1（Hub / CI / 测试可信度）
+
+- **Hub 限流按可伪造的 node_name 分桶**（P1-4）：master Token 下换名字即可拿新桶，
+  且桶表只增不减。现在按认证身份分桶（节点 Token 用节点名；master Token 用源 IP，
+  仅直连回环时采信转发头），并加入空闲淘汰（10 分钟）与容量上限（65536），附 7 个单测。
+- **Hub 无审计落盘**（P1-5）：新增 xuanarmor-hub/src/audit.rs（JSON Lines + SHA-256 哈希链，
+  重启续链），记录策略推送/删除、规则包读写与失败原因；新增 GET /api/v1/audit/verify；
+  --audit-log / --no-audit 控制。
+- **Hub 无 /health**（P1-6）：新增免认证 GET /health（status/service/version/uptime_s）。
+- **CI 只跑 2/10 集成脚本**（P1-7）：新增 integration-extended job，串行覆盖
+  api_control / blacklist_reason / v050_features / xdp_state / upgrade / full_attack /
+  hub_node / stress_local；脚本索引见 tests/README.md。
+- **eBPF 侧 0 单测 + 假集成测试**（P1-8）：把端口聚合限速的固定窗口步进抽到
+  xuanarmor-common::pure::fixed_window_step 并补 5 个单元测试；删除不属于任何 crate、
+  cargo test 从未编译的 tests/integration_tests.rs 占位。
+- **netns_test.sh 清理写在 cleanup 之外**（P1-9）：pinned XDP link 的 rm 移入 cleanup()，
+  EXIT trap 现在会真正摘除 pin，避免上一轮测试的 link 残留影响下一轮。
+- **11 处 wait_ready || true 吞掉启动失败**（P1-10）：改为 require_ready，就绪失败立即终止。
+- **恒真断言**（P1-11）：hub_node_test.sh H8 三处 || true 改为真实失败；
+  stress_local.sh 的控制面可用性检查不再硬编码 1。
+- **remote/console_verify.sh 断言已删除的资源**（P1-12）：按 v0.4.7+ 单文件控制台架构重写
+  （HTML 文档/品牌/无占位符/bundle 内联/无 /static 残留/认证与 metrics）。
+- **release.yml 无测试门禁**（P1-13）：发布前强制 fmt / clippy / 单测 / 控制台构建一致性 /
+  netns 集成测试；工具链与 ci.yml 对齐（固定 nightly）；补齐 libelf-dev 与 musl 链接器软链。
+
+### 修复 — P2（工程债 / 前端 / 文档）
+
+- **文档版本漂移**（P2-14）：ROADMAP 版本与焦点、capability/capacity 版本行、
+  README/AGENTS 控制台体积（271KB / gzip 91KB）、benchmark 单测数量（90 项）已同步。
+- **config.example.toml 自相矛盾**（P2-15）：syn_proxy 注释不再写「默认关闭」，
+  与代码默认值 true 及 enabled = true 一致，并说明何时应显式关闭。
+- **无全局 API 限流**（P2-17）：新增按源 IP 的令牌桶中间件（默认 200 req/s、突发 400，
+  超限 429 + Retry-After），可用 XUANARMOR_API_RATE_LIMIT 调整或关闭；附 5 个单测。
+- **前端可访问性与类型**（P2-18 / FE-3 / FE-4）：
+  - IP 单元格由 span@click 改为原生 button（新组件 IpLink.vue），顶栏搜索/升级提示改为按钮，
+    Toast 增加 role=status / aria-live，命令面板补齐 combobox/listbox/option 语义；
+  - ModalDialog 增加 role=dialog / aria-modal / Tab 焦点陷阱 / Esc 关闭 / 焦点归还，
+    关闭时 inert + aria-hidden；新增 prefers-reduced-motion 支持；
+  - 消除 57 处 any（client.ts 归一化改为 unknown + 收窄助手，新增 12 个 DTO）。
+- **脚本重复**（P2-19）：install-cn.sh 改为设置 XUANARMOR_GH_PROXY 后转调 install.sh；
+  发布脚本只保留 publish-release.py（与 build-release/release.yml 资产一致，上传前校验
+  SHA256SUMS）；uninstall.sh 重写为 --purge/--yes，卸载前 detach pinned XDP、
+  清理 Hub 单元与数据目录。
+- **零断言 debug 脚本**（P2-20）：删除 10 个 tests/debug_*.sh 与
+  tests/remote/{api_verify,h3_debug}.sh（场景已由 netns/api_control 覆盖），
+  tests/README.md 给出替代排障手段。
+
+- **`v050_features_test.sh` 用例 4/5 未隔离自适应引擎**：`[adaptive]` 默认开启，
+  会对"重复攻击"独立拉黑，导致 soft 模式用例误报 `blacklist=1`。已在两个用例中显式
+  `enabled = false`，让断言只反映 `[rate_limit].block_mode` 本身。
+
+### 变更 — 升级注意
+
+- **Cargo.lock 重新生成**：仓库锁文件仍停留在 v0.4.7，缺少 v0.5.x 新增依赖
+  （sha2/lettre/flate2 等），远端构建会隐式改写。本版提交完整锁文件。
+- xuanarmor 新增环境变量 XUANARMOR_API_RATE_LIMIT（req/s，0 关闭）。
+- xuanarmor-hub 新增 --audit-log（默认 /var/lib/xuanarmor-hub/audit.log）与 --no-audit；
+  新增 GET /health、GET /api/v1/audit/verify。
+- 控制台不再发送 Authorization 头：仅使用登录后下发的 HttpOnly Cookie。
+  直接用 curl/脚本访问 API 时仍按原方式携带 Bearer。
+- 全局 API 限流默认开启：高频脚本需设置 XUANARMOR_API_RATE_LIMIT 或降低请求速率。
+
+### 验证（2026-11-28，Linux 测试机 Ubuntu 24.04 / 内核 6.8 / 8 vCPU）
+
+构建与静态检查：
+
+- eBPF release 构建（`nightly-2026-07-31` + bpf-linker 0.10.4）通过；eBPF clippy `-D warnings` 通过。
+- 用户态 musl release 与 Hub release 构建通过；`cargo clippy --workspace --exclude xuanarmor-ebpf -- -D warnings` 通过。
+- `cargo fmt --check` 通过；单元测试 **90 项全部通过**（节点 38 / common 34 / hub 18）。
+- 控制台 `vue-tsc --noEmit && vite build` 通过（271KB / gzip 91KB），
+  `console/dist/index.html` 与 `xuanarmor/web/app.html` 字节一致；
+  mockapi + Playwright 的 16 项 wiring 检查全部通过、无页面错误。
+
+集成脚本（`SKIP_BUILD=1`，veth 场景强制 SKB 模式）：
+
+| 脚本 | 结果 |
+|---|---|
+| `netns_test.sh` | 通过（Phase 1+2+3 全部） |
+| `v050_features_test.sh` | 通过（**用例 6 端口限速 `port_rate_blocked=988567`、黑名单 0**，验证 P0-1） |
+| `api_control_test.sh` | 通过（PASS=62 / FAIL=0） |
+| `syn_proxy_options_test.sh` | 通过 |
+| `blacklist_reason_test.sh` | 通过 |
+| `xdp_state_test.sh` | 通过 |
+| `upgrade_test.sh` | 通过 |
+| `hub_node_test.sh` | 通过 |
+| `full_attack_test.sh` | 通过 |
+| `stress_local.sh`（DURATION=30） | 通过 |
+
+补充运行时验证（脚本之外手工执行）：
+
+- Hub `GET /health` 免认证返回 200：`{"service":"xuanarmor-hub","status":"ok","version":"0.5.4","uptime_s":1}`；
+- `GET /api/v1/rules` 触发落盘后，`GET /api/v1/audit/verify` 返回
+  `{"ok":true,"enabled":true,"checked":1,"first_bad_seq":null}`；
+- 重写后的 `tests/remote/console_verify.sh` 在测试机 **16/16 通过**（内嵌控制台、认证、
+  metrics、单文件 bundle、404、`reset-token` 的 Set-Cookie、事件时间戳为 wall-clock）；
+- 节点 `XUANARMOR_API_RATE_LIMIT=5` 时连续 40 次 `/api/stats`：**11×200 + 29×429**
+  （全局 API 限流按预期生效，且 `/ready` 不受影响）。
+
+> 重构后（control_maps / node_stats 拆分）复跑了 clippy、90 项单测、netns/v050/api_control/hub_node，
+> 以及其余 6 个脚本，全部通过。
+
+### 附带改进
+
+- **`xuanarmor-common` feature 拆分**：新增 `serde` feature（仅 serde 派生），
+  Hub 改用它后不再编译 aya —— Hub 可在 Windows/轻量 CI 上直接 `cargo check` / `cargo test`，
+  本轮正是借此发现并修复了 `get_rules` 审计里 `Option<RuleBundle>::len()` 的编译错误。
+- 修复 `[profile]` 警告来源说明：`xuanarmor-ebpf/Cargo.toml` 中的 profile 段会被忽略（既有行为，未改动）。
+
+### 附带改进（工具链）
+
+- **`.sync_remote.py` 修复**：显式密码优先（此前只要本机有 `~/.ssh/id_ed25519` 就不会读
+  `.remote_pass`，在只开 password 认证的测试机上必然失败）；递归创建远端目录
+  （首次同步到空机器时 `console/src/api` 等深层路径会直接失败）；排除
+  `node_modules`/本地 `dist`/`design`（否则 SFTP 要传 3000+ 文件、130MB）；非交互环境
+  不再调用 `getpass` 导致挂起。
+
+### 重构 — P2-16 上帝对象拆分
+
+- `web.rs` 2451 → **1947 行**：
+  - 请求日志 / 请求体上限 / gzip / 安全响应头 / 统一错误类型 → `http_layers.rs`（214 行）；
+  - `/api/stats` 快照与 Prometheus 渲染 → `node_stats.rs`（332 行）。
+- `control.rs` 2056 → **1455 行**：L7 指纹 / 防护项目 / 端口 ACL / 白名单 / 黑名单 /
+  GeoIP 的 BPF map 同步函数 → `control_maps.rs`（624 行）。
+- 拆分后远程复跑 clippy、90 项单测、netns/v050/api_control/hub_node 及其余集成脚本，全部通过。
+- 说明：这不是"拆完就完"的一次性工作——后续还可以按 handler 领域继续拆 web.rs，
+  但本轮已把与业务无关的通用层、统计渲染与 map 同步移出，两个文件都降到可维护规模。
+
 ## 0.5.4 (2026-11-15) — 控制台大数据量治理、内核调优与安装体验
 
 > 大规模攻击（黑名单逼近 10 万条、24h 趋势窗口、事件/审计列表）下控制台不再卡死；

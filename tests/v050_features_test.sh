@@ -179,7 +179,12 @@ tick_ms = 100
 decay_num = 7
 decay_den = 8
 block_duration_s = 60
-block_mode = "soft"'
+block_mode = "soft"
+
+# 关闭自适应引擎：它会对"重复攻击"独立拉黑（默认开启），
+# 会把本用例要验证的"soft 不写黑名单"污染成 blacklist=1。
+[adaptive]
+enabled = false'
 start_es || exit 1
 ip netns exec "$NS_C" timeout 4 hping3 --udp --flood -p 53 10.55.0.1 >/dev/null 2>&1
 sleep 1.2
@@ -196,7 +201,11 @@ tick_ms = 100
 decay_num = 7
 decay_den = 8
 block_duration_s = 60
-block_mode = "hard"'
+block_mode = "hard"
+
+# 同上：确保 blacklist>0 来自 hard 限速本身而不是自适应引擎。
+[adaptive]
+enabled = false'
 start_es || exit 1
 ip netns exec "$NS_C" timeout 4 hping3 --udp --flood -p 53 10.55.0.1 >/dev/null 2>&1
 sleep 1.2

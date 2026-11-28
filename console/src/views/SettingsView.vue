@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import PanelCard from '../components/PanelCard.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
-import { api, state, setToken } from '../api/client'
+import { api } from '../api/client'
+import { openConfirm } from '../stores/ui'
 import { store, toast } from '../stores/app'
 import type { ConfigSnapshot, FragmentPolicy, PortRateLimitConfig, RateLimitBlockMode } from '../api/types'
 
@@ -11,8 +12,8 @@ const webhook = ref('')
 const threshold = ref(1000)
 const cooldown = ref(60)
 const retention = ref(30)
-const token = ref(state.token)
 const saving = ref(false)
+const resetting = ref(false)
 const packetLogEnabled = ref(true)
 const packetLogRate = ref(16)
 
@@ -224,11 +225,29 @@ async function save() {
     saving.value = false
   }
 }
-function resetToken() {
-  const t = Array.from(crypto.getRandomValues(new Uint8Array(16))).map((b) => b.toString(16).padStart(2, '0')).join('')
-  token.value = t
-  setToken(t)
-  toast('访问令牌已重置', '请同步更新所有调用方', 'warn')
+/**
+ * 重置服务端访问令牌（P0-2）。
+ *
+ * 旧实现只在浏览器本地生成随机串，既没调用 API 也没改服务端令牌，
+ * 却提示「已重置」，随后还把本地 token 换成了无效值 → 后续请求全部 401。
+ * 现在调用真实的 POST /api/auth/reset-token：服务端轮换令牌、写回 config.toml，
+ * 并同步刷新 HttpOnly Cookie；明文令牌不下发到浏览器（需 sudo 从配置文件读取）。
+ */
+async function resetToken() {
+  const ok = await openConfirm(
+    '重置访问令牌',
+    '服务端将立即生成新令牌并写回 config.toml，旧令牌立即失效，所有使用旧令牌的调用方（CLI/编排/Hub）都需要更新。当前浏览器的会话 Cookie 会自动刷新。',
+  )
+  if (!ok) return
+  resetting.value = true
+  try {
+    await api.resetToken()
+    toast('服务端令牌已重置', '新令牌已写回 config.toml（sudo 查看），旧令牌已失效', 'ok')
+  } catch (e) {
+    toast('重置失败', store.role === 'readonly' ? '只读令牌不允许写操作（403）' : String(e), 'danger')
+  } finally {
+    resetting.value = false
+  }
 }
 </script>
 
@@ -267,12 +286,14 @@ function resetToken() {
         </PanelCard>
         <PanelCard title="访问令牌" sub="控制台与 API 共用">
           <div class="field">
-            <label class="field-label">当前令牌（仅本次会话内存）</label>
-            <input class="input mono" :value="token || '（由 HttpOnly Cookie 管理）'" readonly />
+            <label class="field-label">会话凭据</label>
+            <input class="input mono" value="由 HttpOnly Cookie 管理（服务端令牌不下发浏览器）" readonly />
           </div>
           <div class="row" style="margin-top: 10px">
-            <button class="btn" @click="resetToken">重置令牌</button>
-            <span class="muted" style="font-size: 11px">重置后需重新登录</span>
+            <button class="btn" :disabled="resetting" @click="resetToken">
+              {{ resetting ? '重置中…' : '重置服务端令牌' }}
+            </button>
+            <span class="muted" style="font-size: 11px">新令牌写回 config.toml，旧令牌立即失效</span>
           </div>
         </PanelCard>
       </div>

@@ -6,6 +6,7 @@ import BarList from '../components/BarList.vue'
 import KpiCard from '../components/KpiCard.vue'
 import PanelCard from '../components/PanelCard.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
+import IpLink from '../components/IpLink.vue'
 import { api } from '../api/client'
 import { range, rangeLabel, seriesLoading, setRange, store, toast } from '../stores/app'
 import type { AttackEvent, ConfigSnapshot, MapUsage, MapUsageEntry, ModuleState } from '../api/types'
@@ -291,7 +292,7 @@ function moduleStat(m: ModuleState) {
               <tr v-for="(a, i) in (s?.top_attackers || [])" :key="a.ip">
                 <td class="muted mono">{{ i + 1 }}</td>
                 <td>
-                  <span class="mono cell-link" @click="openDrawer('IP 详情', 'ip', { ip: a.ip, count: a.count })">{{ a.ip }}</span>
+                  <IpLink :ip="a.ip" :count="a.count" />
                 </td>
                 <td class="col-num mono">{{ fmtInt(a.count) }}</td>
                 <td>
@@ -401,7 +402,7 @@ function moduleStat(m: ModuleState) {
             <tr v-for="e in events" :key="e.id">
               <td class="mono muted">{{ fmtTime(e.timestamp_ns) }}</td>
               <td>
-                <span class="mono cell-link" @click="openDrawer('IP 详情', 'ip', { ip: e.src_ip, count: 0 })">{{ e.src_ip }}</span>
+                <IpLink :ip="e.src_ip" />
               </td>
               <td class="mono">{{ e.dst_ip }}:{{ e.dst_port }}</td>
               <td class="muted">{{ e.protocol }}</td>

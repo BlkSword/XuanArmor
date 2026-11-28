@@ -6,7 +6,8 @@ license = "Apache-2.0"
 description = "XuanArmor distributed policy hub"
 
 [dependencies]
-xuanarmor-common = { path = "../xuanarmor-common", features = ["userspace"] }
+# Hub 只用到共享类型与 serde 派生，不需要 aya（也避免在 Windows/CI 上拉入 Linux-only 依赖）
+xuanarmor-common = { path = "../xuanarmor-common", features = ["serde"] }
 axum = "0.7"
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 tokio = { workspace = true }
@@ -17,6 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 redb = "1.5"
 dashmap = "6"
+sha2 = "0.10"
 subtle = "2"
 clap = { workspace = true }
 rustls = "0.23"

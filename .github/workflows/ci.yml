@@ -215,3 +215,63 @@ jobs:
         run: |
           sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME \
             bash tests/syn_proxy_options_test.sh
+
+  # 审阅问题 P1-7：CI 原先只跑 netns_test + syn_proxy_options_test，
+  # api_control / blacklist_reason / v050_features / xdp_state / upgrade /
+  # full_attack / hub_node / stress_local 这 8 个脚本从未进 CI。
+  # 它们都要 root、固定端口与 netns，所以串行跑在同一个 runner 上（并行会抢端口）。
+  integration-extended:
+    name: integration-extended
+    runs-on: ubuntu-latest
+    env:
+      CARGO: /home/runner/.cargo/bin/cargo
+      CARGO_HOME: /home/runner/.cargo
+      RUSTUP_HOME: /home/runner/.rustup
+      XUANARMOR_EBPF_TOOLCHAIN: nightly-2026-07-31
+      SKIP_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust nightly + bpf target
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: Pin tested eBPF nightly (LLVM/verifier compatible)
+        run: rustup toolchain install nightly-2026-07-31 --profile minimal --component rust-src
+      - name: Install Rust stable + musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm clang libelf-dev musl-tools zstd \
+            hping3 netcat-traditional tcpdump jq bc
+          sudo ln -sf /usr/bin/musl-gcc /usr/local/bin/x86_64-linux-musl-gcc
+      - name: Install pinned bpf-linker 0.10.4
+        run: |
+          curl -fsSL -o /tmp/bl.tar.zst \
+            https://github.com/aya-rs/bpf-linker/releases/download/v0.10.4/bpf-linker-x86_64-unknown-linux-musl.tar.zst
+          zstd -d -f /tmp/bl.tar.zst -o /tmp/bl.tar
+          sudo tar -xf /tmp/bl.tar -C /usr/local/bin
+          bpf-linker --version
+      - name: Build eBPF + userspace + hub
+        run: |
+          cargo +nightly-2026-07-31 build --package xuanarmor-ebpf --target bpfel-unknown-none -Z build-std=core --release
+          cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
+          cargo build --package xuanarmor-hub --release
+      - name: api_control_test
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME bash tests/api_control_test.sh
+      - name: blacklist_reason_test
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME bash tests/blacklist_reason_test.sh
+      - name: v050_features_test
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME bash tests/v050_features_test.sh
+      - name: xdp_state_test
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME bash tests/xdp_state_test.sh
+      - name: upgrade_test
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME bash tests/upgrade_test.sh
+      - name: full_attack_test
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME DURATION=3 bash tests/full_attack_test.sh
+      - name: hub_node_test
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME bash tests/hub_node_test.sh
+      - name: stress_local (soak 30s)
+        run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME DURATION=30 SATURATE=5000 bash tests/stress_local.sh

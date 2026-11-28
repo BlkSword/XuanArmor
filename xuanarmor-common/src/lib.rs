@@ -1,6 +1,6 @@
-#![cfg_attr(not(feature = "userspace"), no_std)]
+#![cfg_attr(not(any(feature = "userspace", feature = "serde")), no_std)]
 
-#[cfg(feature = "userspace")]
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 pub mod pure;
@@ -8,7 +8,7 @@ pub mod pure;
 /// IP 地址族
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "userspace", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum IpFamily {
     Ipv4 = 4,
     Ipv6 = 6,
@@ -29,7 +29,7 @@ impl IpFamily {
 /// IPv4 映射为 IPv4-mapped IPv6 形式（前 12 字节为 0，后 4 字节为 IPv4 地址）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "userspace", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct IpKey {
     pub family: u8,
     pub addr: [u8; 16],

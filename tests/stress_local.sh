@@ -135,18 +135,25 @@ fi
 echo "=== Phase A: ${DURATION}s 混合洪水 soak（SYN + UDP 双路） ==="
 B_PKT=$(stat total_packets); B_DROP=$(stat total_dropped)
 P1=$(ns_curl "$API/metrics" | grep -c '^xuanarmor_' || true)
+SOAK_CTRL_OK=1
 for i in $(seq 1 $((DURATION / 10 + 1))); do
     timeout 10s ip netns exec "$NS_C" hping3 --flood -S -p 80 10.11.0.1 >/dev/null 2>&1 &
     timeout 10s ip netns exec "$NS_C" hping3 --flood --udp -p 53 10.11.0.1 >/dev/null 2>&1 &
     sleep 10
     echo "  t=$((i*10))s dropped=$(stat total_dropped) pps=$(stat current_pps) dps=$(stat current_dps)"
-    ns_curl -sf "$API/api/stats" >/dev/null || { echo "FAIL: 控制面在压测中失联"; FAILS=$((FAILS+1)); break; }
+    # 控制面失联要记录成真实失败（旧实现只加 FAILS 后 break，下面的 check 却硬编码 "1"
+    # 永远 PASS —— 审阅问题 P1-11）。
+    if ! ns_curl -sf "$API/api/stats" >/dev/null; then
+        echo "FAIL: 控制面在压测中失联"
+        SOAK_CTRL_OK=0
+        break
+    fi
 done
 sleep 2
 A_PKT=$(stat total_packets); A_DROP=$(stat total_dropped)
 P2=$(ns_curl "$API/metrics" | grep -c '^xuanarmor_' || true)
 echo "  soak 合计处理 $((A_PKT - B_PKT)) 包，丢弃 $((A_DROP - B_DROP)) 包"
-check "压测期间控制面持续可用" "1" ""
+check "压测期间控制面持续可用" "$SOAK_CTRL_OK" "API=$API"
 check "总包数单调增长" "$([ "$A_PKT" -gt "$B_PKT" ] && echo 1 || echo 0)" "+$((A_PKT-B_PKT))"
 check "指标族数量稳定（$P1 → $P2）" "$([ "$P2" -ge "$P1" ] && echo 1 || echo 0)" ""
 check "进程未崩溃" "$(pgrep -f '^/tmp/xuanarmor-stress' >/dev/null && echo 1 || echo 0)" ""

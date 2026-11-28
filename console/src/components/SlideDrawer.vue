@@ -6,10 +6,10 @@ import { toast } from '../stores/app'
 import { fmtAgo, fmtDateTime, fmtInt } from '../utils/format'
 import TagPill from './TagPill.vue'
 import Sparkline from './Sparkline.vue'
-import type { SeriesPoint } from '../api/types'
+import type { IpDetail, SeriesPoint } from '../api/types'
 
 const busy = ref(false)
-const detail = ref<any>(null)
+const detail = ref<IpDetail | null>(null)
 const trend = ref<SeriesPoint[]>([])
 const kind = computed(() => drawer.kind)
 const p = computed(() => drawer.payload || {})
@@ -36,27 +36,39 @@ const TRUST = [
 const trust = computed(() => {
   const lvl = detail.value?.trust_level
   if (typeof lvl === 'number') return TRUST[Math.min(lvl, 3)]
-  const hits = p.value.count || p.value.hits || 0
+  const hits = Number(p.value.count ?? p.value.hits ?? 0)
   if (hits > 1_000_000) return TRUST[3]
   if (hits > 100_000) return TRUST[2]
   if (hits > 0) return TRUST[1]
   return { label: '未知', kind: '' }
 })
-const hitCount = computed(() => detail.value?.hit_count ?? p.value.count ?? p.value.hits ?? 0)
+const hitCount = computed(() => Number(detail.value?.hit_count ?? p.value.count ?? p.value.hits ?? 0))
+const firstSeen = computed(() => Number(detail.value?.first_seen_ns ?? p.value.created_ns ?? Date.now() * 1e6))
+const lastSeen = computed(() => Number(p.value.last ?? 0))
+const dropCount = computed(() => Number(detail.value?.drop_count ?? 0))
+const passCount = computed(() => Number(detail.value?.pass_count ?? 0))
+const trustScore = computed(() => {
+  const v = detail.value?.trust_score
+  return typeof v === 'number' ? v : '—'
+})
+const drawerIp = computed(() => String(p.value.ip ?? p.value.src_ip ?? ''))
 const protoLabel = (v: unknown) => (typeof v === 'number' ? (v === 6 ? 'TCP' : v === 17 ? 'UDP' : v === 1 ? 'ICMP' : 'OTHER') : String(v ?? ''))
 
 const recent = computed(() => {
   if (kind.value !== 'ip') return []
   const samples = detail.value?.recent_samples
   if (Array.isArray(samples) && samples.length) {
-    return samples.slice(0, 8).map((s: any, i: number) => ({
-      id: `sample-${i}`,
-      timestamp_ns: s.timestamp_ns,
-      action: s.action === 2 ? 'PASS' : 'DROP',
-      reason: s.rule_id ? `规则 ${s.rule_id}` : '采样包',
-      protocol: protoLabel(s.protocol),
-      dst_port: s.dst_port,
-    }))
+    return samples.slice(0, 8).map((sample, i) => {
+      const s = sample as Record<string, unknown>
+      return {
+        id: `sample-${i}`,
+        timestamp_ns: Number(s.timestamp_ns ?? 0),
+        action: s.action === 2 ? 'PASS' : 'DROP',
+        reason: s.rule_id ? `规则 ${Number(s.rule_id)}` : '采样包',
+        protocol: protoLabel(s.protocol),
+        dst_port: Number(s.dst_port ?? 0),
+      }
+    })
   }
   return []
 })
@@ -64,16 +76,16 @@ const recent = computed(() => {
 async function block() {
   busy.value = true
   try {
-    await api.block(p.value.ip || p.value.src_ip)
-    toast('已加入黑名单', p.value.ip || p.value.src_ip, 'ok')
+    await api.block(drawerIp.value)
+    toast('已加入黑名单', drawerIp.value, 'ok')
     closeDrawer()
   } finally { busy.value = false }
 }
 async function unblock() {
   busy.value = true
   try {
-    await api.unblock(p.value.ip || p.value.src_ip)
-    toast('已解除封禁', p.value.ip || p.value.src_ip, 'ok')
+    await api.unblock(drawerIp.value)
+    toast('已解除封禁', drawerIp.value, 'ok')
     closeDrawer()
   } finally { busy.value = false }
 }
@@ -93,15 +105,15 @@ async function unblock() {
       <div class="spread" style="margin-bottom: 14px">
         <div>
           <div class="mono strong" style="font-size: 18px">{{ p.ip || p.src_ip }}</div>
-          <div class="muted" style="font-size: 11.5px; margin-top: 2px">最近观测 {{ p.last ? fmtAgo(p.last) : '刚刚' }}</div>
+          <div class="muted" style="font-size: 11.5px; margin-top: 2px">最近观测 {{ lastSeen ? fmtAgo(lastSeen) : '刚刚' }}</div>
         </div>
         <TagPill :text="trust.label" :kind="trust.kind" dot />
       </div>
       <div class="detail-grid">
         <div class="detail-cell"><div class="dc-label">命中次数</div><div class="dc-value mono">{{ fmtInt(hitCount) }}</div></div>
-        <div class="detail-cell"><div class="dc-label">首次观测</div><div class="dc-value" style="font-size: 12px">{{ fmtDateTime(detail?.first_seen_ns || p.created_ns || Date.now() * 1e6) }}</div></div>
-        <div class="detail-cell"><div class="dc-label">丢弃 / 放行</div><div class="dc-value mono">{{ fmtInt(detail?.drop_count ?? 0) }} / {{ fmtInt(detail?.pass_count ?? 0) }}</div></div>
-        <div class="detail-cell"><div class="dc-label">信誉分</div><div class="dc-value mono">{{ detail?.trust_score ?? '—' }}</div></div>
+        <div class="detail-cell"><div class="dc-label">首次观测</div><div class="dc-value" style="font-size: 12px">{{ fmtDateTime(firstSeen) }}</div></div>
+        <div class="detail-cell"><div class="dc-label">丢弃 / 放行</div><div class="dc-value mono">{{ fmtInt(dropCount) }} / {{ fmtInt(passCount) }}</div></div>
+        <div class="detail-cell"><div class="dc-label">信誉分</div><div class="dc-value mono">{{ trustScore }}</div></div>
       </div>
       <div v-if="trend.length > 1" class="drawer-section" style="margin-top: 16px">
         <h4>近 1 小时命中趋势</h4>

@@ -15,13 +15,16 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::audit::{AuditAction, Auditor};
 use crate::auth::{self, AuthState};
 use crate::control::{ControlState, RuntimeConfigPatch};
 use crate::health;
+use crate::http_layers::{
+    accepts_gzip, api_err, api_err_response, body_size_limit, gzip_response, request_is_https,
+    request_logger, security_headers, ApiError, MAX_REQUEST_BODY,
+};
 use crate::ip::{format_ip_key, parse_ip};
 use crate::login_limiter::LoginLimiter;
 use crate::packet_log::{PacketLog, PacketLogQuery};
@@ -32,17 +35,6 @@ use xuanarmor_common::{BlockEntry, IpKey, TrustEntry};
 
 /// New console: single-file Vue 3 SPA built from `console/`.
 const APP_HTML: &str = include_str!("../web/app.html");
-
-/// 统一 API 错误响应体：`{ "error": "..." }`。
-type ApiError = (StatusCode, Json<serde_json::Value>);
-
-fn api_err(status: StatusCode, msg: impl Into<String>) -> ApiError {
-    (status, Json(serde_json::json!({ "error": msg.into() })))
-}
-
-fn api_err_response(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, Json(serde_json::json!({ "error": msg.into() }))).into_response()
-}
 
 /// 计算 wall-clock Unix ns 与 CLOCK_MONOTONIC ns 之间的偏移。
 pub(crate) fn wall_clock_offset_ns() -> i128 {
@@ -56,125 +48,6 @@ pub(crate) fn wall_clock_offset_ns() -> i128 {
 /// 把 eBPF 单调时钟 ns 转为 wall-clock Unix ns。
 pub(crate) fn monotonic_to_wall_ns(ts_ns: u64, offset_ns: i128) -> u64 {
     (ts_ns as i128 + offset_ns).max(0) as u64
-}
-
-/// HTTP request logging middleware: logs method, path, status, and duration.
-async fn request_logger(
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let method = request.method().clone();
-    let path = request.uri().path().to_string();
-    let start = Instant::now();
-    let response = next.run(request).await;
-    let elapsed_ms = start.elapsed().as_millis() as u64;
-    let status = response.status().as_u16();
-    tracing::info!(
-        event_type = "http",
-        client_ip = %addr.ip(),
-        method = %method,
-        path = %path,
-        status = status,
-        elapsed_ms = elapsed_ms,
-        "http request"
-    );
-    response
-}
-
-/// Body size limiting middleware: rejects requests with body > 1 MiB.
-/// 请求体硬上限（1 MiB）。中间件只能拦截带 Content-Length 的请求，
-/// chunked 请求由 Router 上的 [`DefaultBodyLimit`] 兜底。
-pub const MAX_REQUEST_BODY: usize = 1_048_576;
-
-async fn body_size_limit(request: Request, next: Next) -> Response {
-    const MAX_BODY: u64 = MAX_REQUEST_BODY as u64;
-    if let Some(len) = request
-        .headers()
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok())
-    {
-        if len > MAX_BODY {
-            return api_err_response(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
-        }
-    }
-    next.run(request).await
-}
-
-/// 单次可压缩响应的体积上限：超过则跳过压缩，直接透传。
-const MAX_COMPRESS_BODY: usize = 32 * 1024 * 1024;
-/// 小于该体积的响应不值得压缩（TCP 头与 CPU 成本高于收益）。
-const MIN_COMPRESS_BODY: usize = 512;
-
-/// 响应压缩中间件：对 JSON / 纯文本响应做 gzip 协商压缩（v0.5.4）。
-///
-/// 控制台 24h 趋势图一次约 2.5 MB JSON，历史实现只对控制台 HTML 做 gzip，
-/// 所有 API 明文传输。这里对 >= 512B 的 `application/json`、`text/plain`
-/// 响应统一压缩（Prometheus `/metrics` 也受益）；SSE / HTML 走各自既有路径。
-/// 必须注册在最内层（最靠近 handler），先压缩再经过日志与认证中间件。
-async fn gzip_response(request: Request, next: Next) -> Response {
-    let wants_gzip = accepts_gzip(request.headers());
-    let response = next.run(request).await;
-    if !wants_gzip
-        || response.status() != StatusCode::OK
-        || response.headers().contains_key(header::CONTENT_ENCODING)
-    {
-        return response;
-    }
-    let compressible = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.starts_with("application/json") || v.starts_with("text/plain"))
-        .unwrap_or(false);
-    if !compressible {
-        return response;
-    }
-
-    let (mut parts, body) = response.into_parts();
-    // 审计 SSE/流式响应不会走到这里；其余 API 响应体积可控。
-    let bytes = match axum::body::to_bytes(body, MAX_COMPRESS_BODY).await {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            tracing::warn!("failed to buffer response for gzip: {}", e);
-            return api_err_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to buffer response",
-            );
-        }
-    };
-    if bytes.len() < MIN_COMPRESS_BODY {
-        return Response::from_parts(parts, Body::from(bytes));
-    }
-
-    use std::io::Write;
-    let mut encoder = flate2::write::GzEncoder::new(
-        Vec::with_capacity(bytes.len() / 4),
-        flate2::Compression::default(),
-    );
-    if let Err(e) = encoder.write_all(&bytes) {
-        tracing::warn!("failed to gzip response: {}", e);
-        return Response::from_parts(parts, Body::from(bytes));
-    }
-    let compressed = match encoder.finish() {
-        Ok(compressed) => compressed,
-        Err(e) => {
-            tracing::warn!("failed to gzip response: {}", e);
-            return Response::from_parts(parts, Body::from(bytes));
-        }
-    };
-
-    parts.headers.remove(header::CONTENT_LENGTH);
-    parts.headers.insert(
-        header::CONTENT_ENCODING,
-        axum::http::HeaderValue::from_static("gzip"),
-    );
-    parts.headers.append(
-        header::VARY,
-        axum::http::HeaderValue::from_static("accept-encoding"),
-    );
-    Response::from_parts(parts, Body::from(compressed))
 }
 
 fn map_data(map: &aya::maps::Map) -> Option<&aya::maps::MapData> {
@@ -255,6 +128,8 @@ pub struct WebState {
     pub started_unix: u64,
     /// 写接口幂等缓存：Idempotency-Key -> (时间, 状态码, 响应体)
     pub idem: Arc<std::sync::Mutex<std::collections::HashMap<String, crate::apictl::IdemEntry>>>,
+    /// 全局 API 限流（P2-17）：按源 IP 令牌桶，可用 XUANARMOR_API_RATE_LIMIT 调整。
+    pub api_limiter: crate::api_rate_limit::ApiRateLimiter,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -286,6 +161,7 @@ pub async fn run(
             .map(|d| d.as_secs())
             .unwrap_or(0),
         idem: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        api_limiter: crate::api_rate_limit::ApiRateLimiter::from_env(),
     });
 
     let public = Router::new()
@@ -363,6 +239,11 @@ pub async fn run(
             state.clone(),
             auth_middleware,
         ))
+        // 全局 API 限流放在认证之外层：未认证的扫描请求在进入 token 比较前就被挡下。
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            api_rate_limit,
+        ))
         .with_state(state.clone());
 
     let app = public
@@ -429,58 +310,28 @@ async fn auth_middleware(
     auth::auth_middleware(ConnectInfo(addr), State(state.auth.clone()), request, next).await
 }
 
-#[derive(Serialize)]
-struct StatsResponse {
-    total_packets: u64,
-    total_passed: u64,
-    total_dropped: u64,
-    current_pps: u64,
-    current_dps: u64,
-    blacklist_blocked: u64,
-    rate_limited: u64,
-    syn_flood_blocked: u64,
-    l7_blocked: u64,
-    adaptive_blocked: u64,
-    udp_flood_blocked: u64,
-    icmp_flood_blocked: u64,
-    geoip_blocked: u64,
-    conn_track_blocked: u64,
-    tcp_rst_sent: u64,
-    tcp_rst_fail: u64,
-    tcp_rst_attempt: u64,
-    tcp_dropped: u64,
-    udp_dropped: u64,
-    icmp_dropped: u64,
-    other_dropped: u64,
-    top_attackers: Vec<Attacker>,
-    top_ports: Vec<PortDrop>,
-    /// Trust Score 信誉分布（v0.4.0）
-    trust_trusted: u64,
-    trust_neutral: u64,
-    trust_suspicious: u64,
-    trust_malicious: u64,
-    /// 全局危险等级 0/1/2（v0.4.0）
-    danger_level: u64,
-    /// XDP 是否真的挂在内核里（v0.4.8）
-    xdp_attached: bool,
-    /// XDP 挂载模式：native / generic / unknown
-    xdp_mode: String,
-    /// 协议+目的端口聚合限速拦截（v0.5.0）
-    port_rate_blocked: u64,
-    /// 分片策略拦截（v0.5.0）
-    fragment_blocked: u64,
-}
-
-#[derive(Serialize)]
-struct Attacker {
-    ip: String,
-    count: u64,
-}
-
-#[derive(Serialize)]
-struct PortDrop {
-    port: u16,
-    count: u64,
+/// 全局 API 限流中间件（P2-17）。
+///
+/// 按源 IP 令牌桶，超限直接 429 + Retry-After，不进入认证与业务处理。
+/// 反向代理场景沿用登录限流的取值口径：只有直连对端是回环地址时才采信转发头。
+async fn api_rate_limit(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<WebState>>,
+    headers: axum::http::HeaderMap,
+    request: Request,
+    next: Next,
+) -> Response {
+    let ip = login_client_ip(addr, &headers);
+    if !state.api_limiter.check(ip) {
+        tracing::warn!(%ip, path = %request.uri().path(), "api rate limit exceeded");
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(axum::http::header::RETRY_AFTER, "1")],
+            Json(serde_json::json!({ "error": "too many requests, slow down" })),
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 
 #[derive(Deserialize)]
@@ -526,59 +377,6 @@ struct SetL7PatternsReq {
 }
 
 const BLOCKED_HTML: &str = include_str!("blocked.html");
-
-/// 安全响应头：控制台是内部管理面，禁止被第三方站点内嵌/嗅探。
-async fn security_headers(request: Request, next: Next) -> Response {
-    let secure = request_is_https(request.headers());
-    let is_api = request.uri().path().starts_with("/api/");
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    headers.insert(
-        "x-content-type-options",
-        header::HeaderValue::from_static("nosniff"),
-    );
-    headers.insert("x-frame-options", header::HeaderValue::from_static("DENY"));
-    headers.insert(
-        "referrer-policy",
-        header::HeaderValue::from_static("no-referrer"),
-    );
-    // CSP：控制台是单文件内联脚本/样式，只能放开 inline；其余收紧到同源。
-    headers.insert(
-        "content-security-policy",
-        header::HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-        ),
-    );
-    // API 响应（含统计/审计/规则）禁止浏览器/中间层缓存。
-    if is_api {
-        headers.insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("no-store"),
-        );
-    }
-    if secure {
-        headers.insert(
-            "strict-transport-security",
-            header::HeaderValue::from_static("max-age=31536000"),
-        );
-    }
-    response
-}
-
-/// 判断当前请求是否经由 TLS（直连时 aya/axum 没有 TLS，通常由同机或上游反代终结）。
-fn request_is_https(headers: &axum::http::HeaderMap) -> bool {
-    if let Some(proto) = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-    {
-        return proto.eq_ignore_ascii_case("https");
-    }
-    headers
-        .get("forwarded")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.to_ascii_lowercase().contains("proto=https"))
-        .unwrap_or(false)
-}
 
 /// 构造会话 Cookie。HTTPS 场景（反代终结 TLS）追加 Secure，避免明文链路下发凭据。
 fn session_cookie(token: &str, secure: bool) -> String {
@@ -776,8 +574,10 @@ async fn reset_token_handler(
         .into_response()
 }
 
-async fn stats_handler(State(state): State<Arc<WebState>>) -> Json<StatsResponse> {
-    Json(stats_snapshot(&state.stats).await)
+async fn stats_handler(
+    State(state): State<Arc<WebState>>,
+) -> Json<crate::node_stats::StatsResponse> {
+    Json(crate::node_stats::snapshot(&state.stats).await)
 }
 
 async fn config_handler(State(state): State<Arc<WebState>>) -> Json<serde_json::Value> {
@@ -2112,21 +1912,6 @@ fn html_bytes(bytes: &'static str) -> Response {
 /// 1.26MB 的 HTML 压缩后约 420KB，明显降低首屏加载与内网带宽占用。
 static APP_HTML_GZIP: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
-fn accepts_gzip(headers: &axum::http::HeaderMap) -> bool {
-    headers
-        .get(header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| {
-            v.split(',').map(|part| part.trim()).any(|part| {
-                part.split(';')
-                    .next()
-                    .unwrap_or("")
-                    .eq_ignore_ascii_case("gzip")
-            })
-        })
-        .unwrap_or(false)
-}
-
 /// 控制台 HTML 响应：支持 gzip 协商（带 Vary: Accept-Encoding）。
 fn app_html_response(headers: &axum::http::HeaderMap) -> Response {
     if accepts_gzip(headers) {
@@ -2156,264 +1941,7 @@ async fn index_handler(headers: axum::http::HeaderMap) -> Response {
     app_html_response(&headers)
 }
 
-async fn stats_snapshot(stats: &Arc<Stats>) -> StatsResponse {
-    let mut top_attackers: Vec<Attacker> = stats
-        .top_attackers
-        .iter()
-        .map(|entry| Attacker {
-            ip: format_ip_key(entry.key()),
-            count: entry.value().load(std::sync::atomic::Ordering::Relaxed),
-        })
-        .collect();
-    top_attackers.sort_by_key(|a| std::cmp::Reverse(a.count));
-    top_attackers.truncate(20);
-
-    let mut top_ports: Vec<PortDrop> = stats
-        .port_dropped
-        .iter()
-        .map(|entry| PortDrop {
-            port: *entry.key(),
-            count: entry.value().load(Ordering::Relaxed),
-        })
-        .collect();
-    top_ports.sort_by_key(|p| std::cmp::Reverse(p.count));
-    top_ports.truncate(10);
-
-    StatsResponse {
-        total_packets: stats.total_packets.load(Ordering::Relaxed),
-        total_passed: stats.total_passed.load(Ordering::Relaxed),
-        total_dropped: stats.total_dropped.load(Ordering::Relaxed),
-        current_pps: stats.current_pps.load(Ordering::Relaxed),
-        current_dps: stats.current_dps.load(Ordering::Relaxed),
-        blacklist_blocked: stats.blacklist_blocked.load(Ordering::Relaxed),
-        rate_limited: stats.rate_limited.load(Ordering::Relaxed),
-        syn_flood_blocked: stats.syn_flood_blocked.load(Ordering::Relaxed),
-        l7_blocked: stats.l7_blocked.load(Ordering::Relaxed),
-        adaptive_blocked: stats.adaptive_blocked.load(Ordering::Relaxed),
-        udp_flood_blocked: stats.udp_flood_blocked.load(Ordering::Relaxed),
-        icmp_flood_blocked: stats.icmp_flood_blocked.load(Ordering::Relaxed),
-        geoip_blocked: stats.geoip_blocked.load(Ordering::Relaxed),
-        conn_track_blocked: stats.conn_track_blocked.load(Ordering::Relaxed),
-        tcp_rst_sent: stats.tcp_rst_sent.load(Ordering::Relaxed),
-        tcp_rst_fail: stats.tcp_rst_fail.load(Ordering::Relaxed),
-        tcp_rst_attempt: stats.tcp_rst_attempt.load(Ordering::Relaxed),
-        tcp_dropped: stats.tcp_dropped.load(Ordering::Relaxed),
-        udp_dropped: stats.udp_dropped.load(Ordering::Relaxed),
-        icmp_dropped: stats.icmp_dropped.load(Ordering::Relaxed),
-        other_dropped: stats.other_dropped.load(Ordering::Relaxed),
-        top_attackers,
-        top_ports,
-        trust_trusted: stats.trust_trusted.load(Ordering::Relaxed),
-        trust_neutral: stats.trust_neutral.load(Ordering::Relaxed),
-        trust_suspicious: stats.trust_suspicious.load(Ordering::Relaxed),
-        trust_malicious: stats.trust_malicious.load(Ordering::Relaxed),
-        danger_level: stats.danger_level.load(Ordering::Relaxed),
-        xdp_attached: stats.xdp_attached.load(Ordering::Relaxed),
-        xdp_mode: stats.xdp_mode_str().to_string(),
-        port_rate_blocked: stats.port_rate_blocked.load(Ordering::Relaxed),
-        fragment_blocked: stats.fragment_blocked.load(Ordering::Relaxed),
-    }
-}
-
+/// Prometheus 指标路由：渲染逻辑在 node_stats 模块（P2-16 拆分）。
 async fn metrics_handler(State(state): State<Arc<WebState>>) -> Response {
-    let stats = stats_snapshot(&state.stats).await;
-    let interface = state.control.runtime.read().await.interface.clone();
-
-    let tcp = state.stats.tcp_dropped.load(Ordering::Relaxed);
-    let udp = state.stats.udp_dropped.load(Ordering::Relaxed);
-    let icmp = state.stats.icmp_dropped.load(Ordering::Relaxed);
-    let other = state.stats.other_dropped.load(Ordering::Relaxed);
-
-    let mut body = format!(
-        "# HELP xuanarmor_dropped_total Total dropped packets\n\
-         # TYPE xuanarmor_dropped_total counter\n\
-         xuanarmor_dropped_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_passed_total Total passed packets\n\
-         # TYPE xuanarmor_passed_total counter\n\
-         xuanarmor_passed_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_blacklist_blocked_total Blacklist blocked packets\n\
-         # TYPE xuanarmor_blacklist_blocked_total counter\n\
-         xuanarmor_blacklist_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_rate_limited_total Rate limited packets\n\
-         # TYPE xuanarmor_rate_limited_total counter\n\
-         xuanarmor_rate_limited_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_syn_flood_blocked_total SYN flood blocked packets\n\
-         # TYPE xuanarmor_syn_flood_blocked_total counter\n\
-         xuanarmor_syn_flood_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_l7_blocked_total L7 scan blocked packets\n\
-         # TYPE xuanarmor_l7_blocked_total counter\n\
-         xuanarmor_l7_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_adaptive_blocked_total Adaptive threshold blocked packets\n\
-         # TYPE xuanarmor_adaptive_blocked_total counter\n\
-         xuanarmor_adaptive_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_udp_flood_blocked_total UDP flood blocked packets\n\
-         # TYPE xuanarmor_udp_flood_blocked_total counter\n\
-         xuanarmor_udp_flood_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_icmp_flood_blocked_total ICMP flood blocked packets\n\
-         # TYPE xuanarmor_icmp_flood_blocked_total counter\n\
-         xuanarmor_icmp_flood_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_geoip_blocked_total GeoIP blocked packets\n\
-         # TYPE xuanarmor_geoip_blocked_total counter\n\
-         xuanarmor_geoip_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_conn_track_blocked_total Connection-track blocked packets\n\
-         # TYPE xuanarmor_conn_track_blocked_total counter\n\
-         xuanarmor_conn_track_blocked_total{{interface=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_dropped_by_protocol_total Dropped packets by IP protocol\n\
-         # TYPE xuanarmor_dropped_by_protocol_total counter\n\
-         xuanarmor_dropped_by_protocol_total{{interface=\"{}\",protocol=\"tcp\"}} {}\n\
-         xuanarmor_dropped_by_protocol_total{{interface=\"{}\",protocol=\"udp\"}} {}\n\
-         xuanarmor_dropped_by_protocol_total{{interface=\"{}\",protocol=\"icmp\"}} {}\n\
-         xuanarmor_dropped_by_protocol_total{{interface=\"{}\",protocol=\"other\"}} {}\n",
-        interface,
-        stats.total_dropped,
-        interface,
-        stats.total_passed,
-        interface,
-        stats.blacklist_blocked,
-        interface,
-        stats.rate_limited,
-        interface,
-        stats.syn_flood_blocked,
-        interface,
-        stats.l7_blocked,
-        interface,
-        stats.adaptive_blocked,
-        interface,
-        stats.udp_flood_blocked,
-        interface,
-        stats.icmp_flood_blocked,
-        interface,
-        stats.geoip_blocked,
-        interface,
-        stats.conn_track_blocked,
-        interface,
-        tcp,
-        interface,
-        udp,
-        interface,
-        icmp,
-        interface,
-        other,
-    );
-
-    for attacker in &stats.top_attackers {
-        body.push_str(&format!(
-            "\n# HELP xuanarmor_source_dropped_total Dropped packets per source IP\n\
-             # TYPE xuanarmor_source_dropped_total counter\n\
-             xuanarmor_source_dropped_total{{interface=\"{}\",ip=\"{}\"}} {}\n",
-            interface, attacker.ip, attacker.count
-        ));
-    }
-
-    let mut ports: Vec<(u16, u64)> = state
-        .stats
-        .port_dropped
-        .iter()
-        .map(|e| (*e.key(), e.value().load(Ordering::Relaxed)))
-        .collect();
-    ports.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
-    ports.truncate(10);
-    if !ports.is_empty() {
-        body.push_str("\n# HELP xuanarmor_dropped_by_port_total Dropped packets by destination port\n# TYPE xuanarmor_dropped_by_port_total counter\n");
-        for (port, count) in ports {
-            body.push_str(&format!(
-                "xuanarmor_dropped_by_port_total{{interface=\"{}\",port=\"{}\"}} {}\n",
-                interface, port, count
-            ));
-        }
-    }
-
-    // Event consumer processing duration histogram (microseconds)
-    let buckets = ["1000", "5000", "10000", "50000", "100000", "+Inf"];
-    body.push_str("\n# HELP xuanarmor_event_consumer_duration_us Event consumer batch processing duration histogram\n# TYPE xuanarmor_event_consumer_duration_us histogram\n");
-    let mut cumulative = 0u64;
-    for (i, le) in buckets.iter().enumerate() {
-        let v = state.stats.process_hist[i].load(Ordering::Relaxed);
-        cumulative += v;
-        body.push_str(&format!(
-            "xuanarmor_event_consumer_duration_us_bucket{{interface=\"{}\",le=\"{}\"}} {}\n",
-            interface, le, cumulative
-        ));
-    }
-    body.push_str(&format!(
-        "xuanarmor_event_consumer_duration_us_sum{{interface=\"{}\"}} {}\nxuanarmor_event_consumer_duration_us_count{{interface=\"{}\"}} {}\n",
-        interface, 0, interface, cumulative
-    ));
-
-    // v0.5.0 新增：分片策略与端口聚合限速计数
-    body.push_str(&format!(
-        "\n# HELP xuanarmor_fragment_blocked_total Fragments blocked by fragment policy\n\
-         # TYPE xuanarmor_fragment_blocked_total counter\n\
-         xuanarmor_fragment_blocked_total{{interface=\"{}\",policy=\"{}\"}} {}\n\n\
-         # HELP xuanarmor_port_rate_blocked_total Port-aggregate rate-limit drops\n\
-         # TYPE xuanarmor_port_rate_blocked_total counter\n\
-         xuanarmor_port_rate_blocked_total{{interface=\"{}\"}} {}\n",
-        interface,
-        state.control.runtime.read().await.fragment_policy,
-        stats.fragment_blocked,
-        interface,
-        stats.port_rate_blocked
-    ));
-
-    // eBPF map 指标：
-    // - max_entries 来自启动时采集的静态元信息（无需加锁，也不会因锁竞争缺指标）；
-    // - 当前条目数来自后台 30s 采样缓存（Stats.map_entries_*），抓取路径不遍历大表。
-    body.push_str("\n# HELP xuanarmor_map_max_entries eBPF map max entries\n# TYPE xuanarmor_map_max_entries gauge\n");
-    for info in state.map_infos.iter() {
-        body.push_str(&format!(
-            "xuanarmor_map_max_entries{{interface=\"{}\",name=\"{}\",map_type=\"{}\"}} {}\n",
-            interface, info.name, info.map_type, info.max_entries
-        ));
-    }
-
-    body.push_str(
-        "\n# HELP xuanarmor_map_entries eBPF map current entries\n# TYPE xuanarmor_map_entries gauge\n",
-    );
-    // 采样顺序固定，保证 /metrics 输出稳定；尚未采集到的表先输出 0。
-    const COUNTED_MAPS: &[&str] = &[
-        "BLACKLIST",
-        "RATE_MAP",
-        "PORT_RATE_MAP",
-        "TRUST_MAP",
-        "CONN_TRACK",
-        "SYN_PROXY_CONN",
-        "TOP_ATTACKERS",
-        "PROJECT_POLICY",
-    ];
-    for name in COUNTED_MAPS {
-        let count = state.stats.map_entries.get(name).map(|v| *v).unwrap_or(0);
-        body.push_str(&format!(
-            "xuanarmor_map_entries{{interface=\"{}\",name=\"{}\"}} {}\n",
-            interface, name, count
-        ));
-    }
-
-    // v0.5.0：map 水位使用率（entries / max_entries），供告警与容量规划
-    body.push_str(
-        "\n# HELP xuanarmor_map_usage_ratio eBPF map usage ratio (entries / max_entries)\n\
-         # TYPE xuanarmor_map_usage_ratio gauge\n",
-    );
-    for info in state.map_infos.iter() {
-        if !COUNTED_MAPS.contains(&info.name.as_str()) {
-            continue;
-        }
-        let used = state
-            .stats
-            .map_entries
-            .iter()
-            .find(|e| *e.key() == info.name.as_str())
-            .map(|e| *e.value())
-            .unwrap_or(0);
-        if info.max_entries == 0 {
-            continue;
-        }
-        body.push_str(&format!(
-            "xuanarmor_map_usage_ratio{{interface=\"{}\",name=\"{}\"}} {:.4}\n",
-            interface,
-            info.name,
-            used as f64 / info.max_entries as f64
-        ));
-    }
-
-    ([("content-type", "text/plain; charset=utf-8")], body).into_response()
+    crate::node_stats::prometheus_metrics(&state).await
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PanelCard from '../components/PanelCard.vue'
+import IpLink from '../components/IpLink.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import { openDrawer } from '../stores/ui'
@@ -136,7 +137,7 @@ async function bulkBlock() {
               <td class="col-check"><input type="checkbox" :checked="selected.has(r.id)" @change="toggle(r.id)" /></td>
               <td class="mono muted">{{ fmtTime(r.timestamp_ns) }}</td>
               <td>
-                <span class="mono cell-link" @click="openDrawer('IP 详情', 'ip', { ip: r.src_ip, count: 0 })">{{ r.src_ip }}</span>
+                <IpLink :ip="r.src_ip" />
               </td>
               <td class="mono">{{ r.dst_port || '—' }}</td>
               <td class="muted">{{ r.protocol }}</td>

@@ -1,5 +1,5 @@
 import { computed, reactive, ref } from 'vue'
-import { api, demoMode as clientDemoMode, getToken, setToken } from '../api/client'
+import { api, demoMode as clientDemoMode } from '../api/client'
 import type { AuditEntry, Role, SeriesPoint, Stats } from '../api/types'
 
 export const demoMode = () => clientDemoMode()
@@ -142,7 +142,6 @@ export function openSearch(seed = '') {
 }
 
 export async function logout() {
-  setToken('')
   setRole('admin')
   // 清掉后端下发的 HttpOnly 会话 Cookie，否则刷新页面仍会被自动认证。
   try {
@@ -150,4 +149,3 @@ export async function logout() {
   } catch { /* 离线/演示模式忽略 */ }
   location.hash = '#/login'
 }
-export const tokenPresent = () => !!getToken()

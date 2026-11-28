@@ -88,7 +88,7 @@ curl -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/BlkSword/XuanA
 - **防护模块**：按分组展示全部模块，开关与参数写入运行时配置，无需重启。
 - **其他**：攻击事件（多选批量封禁）、包日志、审计日志、L7 指纹在线探测、防护项目、
   GeoIP 与威胁情报、规则与 Hub、系统设置、登录页；浅色 / 深色双主题，`?theme=dark` 可覆盖。
-- 图表为手写 SVG 组件（无 ECharts），控制台单文件产物约 **239KB（gzip 80KB）**。
+- 图表为手写 SVG 组件（无 ECharts），控制台单文件产物约 **271KB（gzip 91KB）**。
 
 ## 目录
 

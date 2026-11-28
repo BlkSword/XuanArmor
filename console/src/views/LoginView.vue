@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { setToken } from '../api/client'
 import { toast } from '../stores/app'
 
 const token = ref('')
@@ -34,8 +33,9 @@ async function submit() {
       error.value = `登录失败（HTTP ${res.status}）`
       return
     }
-    // 认证凭据由后端以 HttpOnly Cookie 下发，内存中保留一份供 Bearer 兜底。
-    setToken(token.value)
+    // 认证凭据完全由后端以 HttpOnly Cookie 下发；明文令牌仅用于本次登录请求，
+    // 不写入内存/存储，避免 XSS 读取或 Authorization 头覆盖 Cookie（P0-3）。
+    token.value = ''
     toast('登录成功', '欢迎回到 XuanArmor 控制台', 'ok')
     window.location.assign('/#/overview')
   } catch {

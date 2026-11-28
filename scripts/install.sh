@@ -1,5 +1,10 @@
 #!/bin/bash
 # XuanArmor 一键安装脚本
+#
+# 国内外只有这一份安装逻辑：国内加速版 `scripts/install-cn.sh` 只是设置
+# XUANARMOR_GH_PROXY 后转调本脚本（审阅问题 P2-19：原先是两份 780 行脚本，
+# 仅差 22 行，改一处漏一处）。
+#
 # 用法:
 #   curl -fsSL https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install.sh | sudo bash -s -- --version 0.5.1
@@ -62,7 +67,7 @@ USAGE
     esac
 done
 
-# GitHub 仓库（与 scripts/publish-release.sh 保持一致；可用 XUANARMOR_REPO 覆盖）
+# GitHub 仓库（与 scripts/publish-release.py 保持一致；可用 XUANARMOR_REPO 覆盖）
 # 生成控制台访问密码（32 字节随机 hex）
 gen_console_token() {
     if command -v openssl >/dev/null 2>&1; then
@@ -73,6 +78,12 @@ gen_console_token() {
 }
 
 REPO="${XUANARMOR_REPO:-${ESHIELD_REPO:-BlkSword/XuanArmor}}"
+# GitHub 下载加速前缀（可选）：所有 release / raw / api 下载 URL 统一拼接。
+# 例：export XUANARMOR_GH_PROXY=https://gh-proxy.org/
+GH_PROXY="${XUANARMOR_GH_PROXY:-}"
+if [ -n "$GH_PROXY" ]; then
+    GH_PROXY="${GH_PROXY%/}/"
+fi
 # 优先从环境变量读取版本；未设置时依次尝试 workspace / xuanarmor crate 的 Cargo.toml；最后回退到默认版本。
 DEFAULT_VERSION="0.5.4"
 if [ -z "${VERSION:-}" ]; then
@@ -90,7 +101,7 @@ fi
 # 这里优先解析 GitHub 最新 Release，失败再回退 DEFAULT_VERSION。
 lookup_latest_release() {
     command -v curl >/dev/null 2>&1 || return 0
-    curl -fsSL --max-time 8 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
+    curl -fsSL --max-time 15 "${GH_PROXY}https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
         | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\([^"]*\)".*/\1/p' | head -1
 }
 if [ -z "${VERSION_EXPLICIT:-}" ] && [ ! -f "Cargo.toml" ] && [ ! -f "xuanarmor/Cargo.toml" ]; then
@@ -110,6 +121,9 @@ WEB_PORT=8720
 # ── 环境检测 ──
 echo "========================================="
 echo " XuanArmor v${VERSION} 安装程序"
+if [ -n "$GH_PROXY" ]; then
+    echo " 下载加速站: $GH_PROXY"
+fi
 echo "========================================="
 echo ""
 
@@ -361,7 +375,7 @@ do_rollback() {
 }
 
 download_release() {
-    URL="https://github.com/${REPO}/releases/download/v${VERSION}/xuanarmor-${TARGET}"
+    URL="${GH_PROXY}https://github.com/${REPO}/releases/download/v${VERSION}/xuanarmor-${TARGET}"
     TMP_BIN="$(mktemp /tmp/xuanarmor-download.XXXXXX)"
     echo "下载 XuanArmor v${VERSION} (${TARGET})..."
     echo "  $URL"
@@ -380,7 +394,7 @@ download_release() {
     fi
 
     # 若 release 提供了 SHA256SUMS 则校验；缺失时给出明确警告而不是静默安装。
-    SUMS_URL="https://github.com/${REPO}/releases/download/v${VERSION}/SHA256SUMS"
+    SUMS_URL="${GH_PROXY}https://github.com/${REPO}/releases/download/v${VERSION}/SHA256SUMS"
     if curl -fsSL --retry 2 "$SUMS_URL" -o /tmp/xuanarmor-SHA256SUMS 2>/dev/null; then
         EXPECTED=$(awk -v f="xuanarmor-${TARGET}" '$2 == f || $2 == "*"f {print $1; exit}' /tmp/xuanarmor-SHA256SUMS)
         ACTUAL=$(sha256sum "$TMP_BIN" | awk '{print $1}')
@@ -662,7 +676,7 @@ fi
 
 if [ -f "packaging/xuanarmor.service" ]; then
     install -m 0644 "packaging/xuanarmor.service" "$SERVICE_FILE"
-elif curl -fsSL --max-time 10 "https://raw.githubusercontent.com/${REPO}/v${VERSION}/packaging/xuanarmor.service" -o "$SERVICE_FILE" 2>/dev/null; then
+elif curl -fsSL --max-time 20 "${GH_PROXY}https://raw.githubusercontent.com/${REPO}/v${VERSION}/packaging/xuanarmor.service" -o "$SERVICE_FILE" 2>/dev/null; then
     chmod 644 "$SERVICE_FILE"
 else
     warn "未能下载 systemd 单元，使用脚本内置默认单元"

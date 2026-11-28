@@ -21,6 +21,9 @@ target
 # Local helpers / secrets
 .remote_pass
 .env
+# 测试机辅助脚本（含主机/口令读取逻辑，仅本地使用）
+.remote_run.py
+.remote_batch.sh
 config.toml
 sync*.log
 
@@ -28,6 +31,9 @@ sync*.log
 /dist
 console/node_modules
 console/dist
+
+# 内部审阅/规划文档：仅本地保留，避免把缺陷清单与整改计划提交到仓库
+docs/review-issues-*.md
 
 # 说明：docs/、AGENTS.md、ROADMAP.md 都会被 Git 跟踪，
 # 不要再加入忽略列表，否则新增文档会被静默漏提交。

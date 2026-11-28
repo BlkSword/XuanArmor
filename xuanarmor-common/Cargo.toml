@@ -7,6 +7,9 @@ description = "Shared types and constants between eBPF and userspace"
 
 [features]
 default = []
+# 仅 serde 派生（Hub 等纯用户态 crate 用；不拉 aya，可在 Windows/CI 上直接编译检查）
+serde = ["dep:serde"]
+# 节点用户态：serde + aya Pod 实现
 userspace = ["aya", "serde"]
 
 [dependencies]

@@ -41,6 +41,10 @@ def load_password() -> str:
             return f.read().strip()
     import getpass
 
+    # 非交互环境（CI/后台任务）没有 tty 时 getpass 会挂起或抛异常，直接返回空串，
+    # 由连接阶段以公钥认证或给出明确错误。
+    if not sys.stdin.isatty():
+        return ""
     return getpass.getpass("Remote password: ")
 
 
@@ -70,10 +74,15 @@ def load_private_key() -> paramiko.PKey | None:
     return None
 
 
+# 密码与私钥都尝试加载：连接时显式密码优先（见 main()）。
+# 旧实现只在没有私钥时才读密码，导致“有 id_ed25519 但测试机只开密码认证”直接失败。
 PRIVATE_KEY = load_private_key()
-PASSWORD = load_password() if PRIVATE_KEY is None else ""
+PASSWORD = load_password()
 
-EXCLUDES = {".git", "target", ".claude", ".remote_pass"}
+# 只在远端构建需要的文件才同步：node_modules（约 3100 个文件/129MB）、
+# 本地 dist 产物（14MB）、设计稿（design/，7.4MB）都会让 SFTP 同步慢到不可用。
+# console/dist 也被 "dist" 覆盖；控制台产物已提交在 xuanarmor/web/app.html。
+EXCLUDES = {".git", "target", ".claude", ".remote_pass", "node_modules", "dist", "design"}
 # 需要同步的隐藏目录：.cargo/config.toml 提供 xtask alias，缺了会导致
 # `cargo xtask ...` 在远端不可用。
 HIDDEN_ALLOWED = {".cargo"}
@@ -155,10 +164,23 @@ def scan_remote(sftp, root: str):
 
 
 def ensure_remote_dir(sftp, remote_path: str):
-    try:
-        sftp.mkdir(remote_path)
-    except IOError:
-        pass
+    """递归创建远端目录。
+
+    SFTP 的 mkdir 不会自动创建父目录：首次同步到空机器时
+    `console/src/api` 这类多级路径会因为 `console/src` 不存在直接 put 失败。
+    """
+    if not remote_path:
+        return
+    absolute = remote_path.startswith("/")
+    current = ""
+    for part in remote_path.strip("/").split("/"):
+        if not part:
+            continue
+        current = f"{current}/{part}" if current else (f"/{part}" if absolute else part)
+        try:
+            sftp.mkdir(current)
+        except IOError:
+            pass
 
 
 def upload_file(sftp, local_root: str, rel: str, remote_root: str):
@@ -303,11 +325,17 @@ def main():
 
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    connect_kwargs: dict[str, object] = {"username": USER}
-    if PRIVATE_KEY is not None:
-        connect_kwargs["pkey"] = PRIVATE_KEY
-    else:
+    connect_kwargs: dict[str, object] = {
+        "username": USER,
+        "look_for_keys": False,
+        "allow_agent": False,
+    }
+    # 显式密码优先：部分测试机只开 password 认证，带公钥会被服务端直接拒绝
+    # （paramiko 抛 BadAuthenticationType，根本不会回退到密码）。
+    if PASSWORD:
         connect_kwargs["password"] = PASSWORD
+    elif PRIVATE_KEY is not None:
+        connect_kwargs["pkey"] = PRIVATE_KEY
     ssh.connect(HOST, **connect_kwargs)
     sftp = ssh.open_sftp()
 

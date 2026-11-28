@@ -245,3 +245,108 @@ export interface AuditVerifyReport {
   first_bad_seq?: number | null
   path?: string
 }
+
+/* ---------------------------------------------------- 原始 JSON 与外部响应 */
+
+/** 后端原始 JSON 对象（字段可能缺失或类型不稳定，normalize* 负责收窄）。 */
+export type RawObject = Record<string, unknown>
+
+/** /api/tokens 列表项（v0.5.2 多 Token）。 */
+export interface TokenInfo {
+  name: string
+  role: string
+  scopes: string[]
+  source: string
+}
+
+export interface TokenListResponse {
+  tokens: TokenInfo[]
+  count: number
+}
+
+/** POST /api/tokens 返回的新 Token（密钥只显示一次）。 */
+export interface CreatedToken {
+  token: string
+  name?: string
+  role?: string
+  scopes?: string[]
+}
+
+/** /api/hub/status（节点侧视角，字段时间戳随版本略有差异）。 */
+export interface HubStatus {
+  enabled?: boolean
+  configured?: boolean
+  connected?: boolean
+  hub_connected?: boolean
+  active_url?: string
+  url?: string
+  hub_url?: string
+  node_name?: string
+  last_sync_ns?: number
+  [k: string]: unknown
+}
+
+/** /api/hub/proxy/nodes 返回的远端节点。 */
+export interface HubNode {
+  node_name?: string
+  name?: string
+  ip?: string
+  address?: string
+  version?: string
+  status?: string
+  policies?: number
+  policy_count?: number
+  last_seen?: string | number
+  last_seen_s?: number
+  [k: string]: unknown
+}
+
+/** /api/version/check（GitHub Release 检查）。 */
+export interface VersionInfo {
+  current?: string
+  latest?: string
+  update_available?: boolean
+  url?: string
+  [k: string]: unknown
+}
+
+/** /api/ip-detail：源 IP 画像（抽屉用）。 */
+export interface IpDetail {
+  ip?: string
+  trust_level?: number
+  hit_count?: number
+  blocked?: boolean
+  recent_samples?: PacketSample[]
+  [k: string]: unknown
+}
+
+/** 告警邮件通道配置（/api/notify）。 */
+export interface NotifyEmailConfig {
+  enabled: boolean
+  host: string
+  port: number
+  username: string
+  password?: string
+  has_password?: boolean
+  from: string
+  to: string[]
+  security: string
+}
+
+export interface NotifyConfig {
+  enabled: boolean
+  threshold_dps: number
+  cooldown_s: number
+  email: NotifyEmailConfig
+  [k: string]: unknown
+}
+
+/** /api/notify/deliveries 单条投递记录。 */
+export interface NotifyDelivery {
+  ts?: number
+  channel?: string
+  target?: string
+  ok?: boolean
+  error?: string
+  [k: string]: unknown
+}
