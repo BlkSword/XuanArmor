@@ -3,7 +3,13 @@ import { computed } from 'vue'
 import { fmtCompact } from '../utils/format'
 
 interface Series { name: string; color: string; data: number[] }
-const props = defineProps<{ series: Series[]; labels: string[]; height?: number }>()
+const props = defineProps<{
+  series: Series[]
+  labels: string[]
+  height?: number
+  /** 固定 Y 轴上限（百分比图用 100）；不传则按数据取整。 */
+  max?: number
+}>()
 
 const W = 1000
 const PAD = 4
@@ -15,11 +21,18 @@ const peak = computed(() => {
   for (const s of props.series) for (const v of s.data) if (v > max) max = v
   return max
 })
+/** 取整到 1/2/5×10^k 的「好看的」上限，避免把 100% 画成四分之一格。 */
+function niceCeil(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return 1
+  const exp = Math.floor(Math.log10(v))
+  const base = Math.pow(10, exp)
+  const n = v / base
+  const mult = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10
+  return mult * base
+}
 const max = computed(() => {
-  if (peak.value <= 0) return 1
-  const mag = Math.pow(10, Math.floor(Math.log10(peak.value)))
-  const step = Math.ceil(peak.value / mag / 4) * mag
-  return step * 4
+  if (props.max !== undefined && props.max > 0) return props.max
+  return niceCeil(peak.value)
 })
 const yTicks = computed(() => [max.value, max.value * 0.75, max.value * 0.5, max.value * 0.25, 0])
 
