@@ -496,6 +496,9 @@ pub struct ProtectionProject {
     pub enabled_modules: Vec<String>,
     #[serde(default = "default_project_action")]
     pub action: String,
+    /// 是否启用（v0.5.5）。此前前端会发送该字段但后端结构里没有，导致开关是空操作。
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 fn default_project_action() -> String {
@@ -1191,9 +1194,17 @@ pub fn validate_protection_projects_list(projects: &[ProtectionProject]) -> anyh
     ]
     .into_iter()
     .collect();
+    let mut names: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for (i, proj) in projects.iter().enumerate() {
         if proj.name.is_empty() {
             anyhow::bail!("protection_projects[{}]: name cannot be empty", i);
+        }
+        if !names.insert(proj.name.as_str()) {
+            anyhow::bail!(
+                "protection_projects[{}]: duplicate project name '{}'",
+                i,
+                proj.name
+            );
         }
         if !matches!(
             proj.protocol.to_lowercase().as_str(),
@@ -1412,8 +1423,27 @@ mod tests {
             target_ips: Vec::new(),
             enabled_modules: Vec::new(),
             action: "defend".to_string(),
+            enabled: true,
         };
         assert!(validate_protection_projects_list(&[project]).is_err());
+    }
+
+    #[test]
+    fn test_validate_projects_rejects_duplicate_names() {
+        let project = |name: &str| ProtectionProject {
+            name: name.to_string(),
+            description: String::new(),
+            protocol: "tcp".to_string(),
+            dport: "80".to_string(),
+            target_ips: vec!["192.0.2.10".to_string()],
+            enabled_modules: Vec::new(),
+            action: "defend".to_string(),
+            enabled: true,
+        };
+        let list = vec![project("web"), project("web")];
+        assert!(validate_protection_projects_list(&list).is_err());
+        let ok = vec![project("web"), project("api")];
+        assert!(validate_protection_projects_list(&ok).is_ok());
     }
 
     #[test]

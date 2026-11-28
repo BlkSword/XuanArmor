@@ -2,9 +2,59 @@ use crate::config::BlockOrigin;
 use crate::control::ControlState;
 use crate::ip::{format_ip_key, parse_ip_or_cidr};
 use anyhow::{Context, Result};
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use xuanarmor_common::{rules, IpKey};
+
+/// 单个 feed 的最近一次同步结果（v0.5.5）。
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct FeedStatus {
+    /// wall-clock 纳秒，0 表示还没同步过。
+    pub last_sync_ns: u64,
+    pub last_added: u64,
+    pub last_skipped: u64,
+    pub last_ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+/// 进程内的 feed 状态表：后台循环与手动同步都写这里，HTTP 只读。
+static FEED_STATUS: LazyLock<Mutex<HashMap<String, FeedStatus>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn wall_clock_ns() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+fn record_status(name: &str, added: u64, skipped: u64, error: Option<String>) {
+    let mut guard = match FEED_STATUS.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    guard.insert(
+        name.to_string(),
+        FeedStatus {
+            last_sync_ns: wall_clock_ns(),
+            last_added: added,
+            last_skipped: skipped,
+            last_ok: error.is_none(),
+            last_error: error,
+        },
+    );
+}
+
+/// 当前进程内所有 feed 的同步状态快照。
+pub fn status_snapshot() -> HashMap<String, FeedStatus> {
+    match FEED_STATUS.lock() {
+        Ok(g) => g.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
 
 /// 后台威胁情报同步器。
 pub struct ThreatIntelSync {
@@ -54,6 +104,23 @@ pub async fn sync_feed_now(
 }
 
 async fn sync_feed(control: &ControlState, feed: &crate::config::ThreatFeed) -> Result<()> {
+    match sync_feed_inner(control, feed).await {
+        Ok((added, skipped)) => {
+            record_status(&feed.name, added, skipped, None);
+            Ok(())
+        }
+        Err(e) => {
+            record_status(&feed.name, 0, 0, Some(e.to_string()));
+            Err(e)
+        }
+    }
+}
+
+/// 实际拉取与写入；返回 (added, skipped) 供状态表记录。
+async fn sync_feed_inner(
+    control: &ControlState,
+    feed: &crate::config::ThreatFeed,
+) -> Result<(u64, u64)> {
     tracing::info!(
         "syncing threat intel feed '{}' from {}",
         feed.name,
@@ -126,7 +193,7 @@ async fn sync_feed(control: &ControlState, feed: &crate::config::ThreatFeed) -> 
         added,
         skipped
     );
-    Ok(())
+    Ok((added, skipped))
 }
 
 /// 解析 feed 内容，返回 IP/CIDR 列表。

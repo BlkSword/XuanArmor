@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SideNav from './components/SideNav.vue'
 import TopBar from './components/TopBar.vue'
 import SlideDrawer from './components/SlideDrawer.vue'
@@ -8,6 +8,7 @@ import CommandPalette from './components/CommandPalette.vue'
 import ToastHost from './components/ToastHost.vue'
 import { checkUpdate, commandOpen, initTheme, pushLiveAudit, refresh, setRole, store } from './stores/app'
 import { api, normalizeAudit } from './api/client'
+import { closeDrawer, drawer } from './stores/ui'
 import { useRoute, useRouter } from 'vue-router'
 
 const sidebarOpen = ref(false)
@@ -15,12 +16,40 @@ const ready = ref(!location.protocol.startsWith('http'))
 const router = useRouter()
 const route = useRoute()
 const isLogin = computed(() => route.path === '/login')
+
+// 切页时关掉对象详情抽屉：否则抽屉会盖住新页面的工具条与按钮（wiring 里真实踩到过）。
+watch(() => route.path, () => {
+  if (drawer.open) closeDrawer()
+})
 let timer: number | undefined
 let es: EventSource | undefined
+
+/** g 前缀跳页：g o 总览 / g a 分析 / g e 事件 / g p 包日志 / g u 审计 / g l 名单 / g r 规则 / g n 编排 / g s 设置 */
+const GOTO: Record<string, string> = {
+  o: '/overview', a: '/analytics', e: '/attacks', p: '/packets', u: '/audit',
+  l: '/lists', r: '/rules', n: '/orchestrate', s: '/settings',
+}
+let gPressedAt = 0
 
 function onKey(e: KeyboardEvent) {
   const target = e.target as HTMLElement
   const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const now = Date.now()
+    if (e.key.toLowerCase() === 'g') {
+      gPressedAt = now
+      return
+    }
+    if (now - gPressedAt < 900) {
+      const dest = GOTO[e.key.toLowerCase()]
+      gPressedAt = 0
+      if (dest) {
+        e.preventDefault()
+        router.push(dest)
+        return
+      }
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     commandOpen.value = true

@@ -27,13 +27,18 @@ const x = (i: number) => PAD + (i / (count.value - 1)) * (W - PAD * 2)
 const y = (v: number) => H.value - PAD - (v / max.value) * (H.value - PAD * 2)
 
 function line(data: number[]) {
+  // 空序列必须返回空串：否则 area() 会拼出 "L…Z" 这种没有 M 起点的非法路径，
+  // 浏览器控制台会抛 "Expected moveto path command"，面积图整条丢失。
+  if (data.length === 0) return ''
   const n = Math.max(1, data.length - 1)
   return data
     .map((v, i) => `${i ? 'L' : 'M'}${(PAD + (i / n) * (W - PAD * 2)).toFixed(1)},${y(v).toFixed(1)}`)
     .join('')
 }
 function area(data: number[]) {
-  return `${line(data)}L${W - PAD},${H.value - PAD}L${PAD},${H.value - PAD}Z`
+  const path = line(data)
+  if (!path) return ''
+  return `${path}L${W - PAD},${H.value - PAD}L${PAD},${H.value - PAD}Z`
 }
 
 /* 悬停十字线 + 数值气泡 */
@@ -57,6 +62,22 @@ const tipStyle = computed(() => {
     transform: 'translateX(-50%)',
   } as Record<string, string>
 })
+/**
+ * X 轴标签抽稀：24h 窗口有 720 个点，全渲染会糊成一条。
+ * 每 step 个取一个，并对齐首尾；点位误差最多半个 step，对趋势图足够。
+ */
+const axisLabels = computed(() => {
+  const all = props.labels
+  const n = all.length
+  if (n <= 6) return all
+  const step = Math.ceil(n / 6)
+  const out: string[] = []
+  for (let i = 0; i < n; i += step) out.push(all[i])
+  const last = all[n - 1]
+  if (out[out.length - 1] !== last) out[out.length - 1] = last
+  return out
+})
+
 const hoverLabel = computed(() => {
   if (hover.value == null) return ''
   const n = Math.max(1, props.labels.length - 1)
@@ -81,7 +102,7 @@ const hoverLabel = computed(() => {
           stroke="var(--grid-line)" stroke-width="1" vector-effect="non-scaling-stroke"
         />
       </g>
-      <path v-for="s in props.series" :key="'a' + s.name" :d="area(s.data)" :fill="s.color" opacity="0.06" />
+      <path v-for="s in props.series" v-show="s.data.length" :key="'a' + s.name" :d="area(s.data)" :fill="s.color" opacity="0.06" />
       <path
         v-for="s in props.series" :key="'l' + s.name"
         :d="line(s.data)" fill="none" :stroke="s.color"
@@ -104,7 +125,7 @@ const hoverLabel = computed(() => {
       </div>
     </div>
     <div class="chart-xlabels">
-      <span v-for="(l, i) in props.labels" :key="i">{{ l }}</span>
+      <span v-for="(l, i) in axisLabels" :key="i">{{ l }}</span>
     </div>
   </div>
 </template>

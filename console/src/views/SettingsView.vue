@@ -4,7 +4,7 @@ import PanelCard from '../components/PanelCard.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { api } from '../api/client'
 import { openConfirm } from '../stores/ui'
-import { store, toast } from '../stores/app'
+import { PALETTE_LABEL, PALETTES, palette, setPalette, setTheme, store, toast } from '../stores/app'
 import type { ConfigSnapshot, FragmentPolicy, PortRateLimitConfig, RateLimitBlockMode } from '../api/types'
 
 const cfg = ref<ConfigSnapshot | null>(null)
@@ -465,6 +465,31 @@ async function resetToken() {
           <div class="dl-row"><span class="dl-key">中性来源</span><span class="dl-val">{{ store.stats?.trust_neutral || 0 }}</span></div>
           <div class="dl-row"><span class="dl-key">可疑来源</span><span class="dl-val">{{ store.stats?.trust_suspicious || 0 }}</span></div>
           <div class="dl-row"><span class="dl-key">恶意来源</span><span class="dl-val">{{ store.stats?.trust_malicious || 0 }}</span></div>
+        </div>
+      </PanelCard>
+
+      <PanelCard title="外观" sub="主题与配色只保存在本机浏览器，不写服务端配置">
+        <div class="setting-row">
+          <div class="sr-main">
+            <div class="sr-title">主题</div>
+            <div class="sr-desc">跟随系统时按操作系统的深浅色自动切换</div>
+          </div>
+          <div class="segmented">
+            <button :class="{ active: store.theme === 'system' }" @click="setTheme('system')">跟随系统</button>
+            <button :class="{ active: store.theme === 'light' }" @click="setTheme('light')">浅色</button>
+            <button :class="{ active: store.theme === 'dark' }" @click="setTheme('dark')">深色</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="sr-main">
+            <div class="sr-title">配色</div>
+            <div class="sr-desc">A 冷灰青为默认；深色下酸绿对比更强，单色最克制。临时预览可用 ?palette=</div>
+          </div>
+          <div class="segmented">
+            <button v-for="p in PALETTES" :key="p" :class="{ active: palette === p }" @click="setPalette(p)">
+              {{ PALETTE_LABEL[p] }}
+            </button>
+          </div>
         </div>
       </PanelCard>
     </div>

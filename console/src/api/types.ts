@@ -108,6 +108,22 @@ export interface WhitelistEntry {
   note: string
 }
 
+/** 威胁情报 feed（v0.5.5，来自 GET /api/threat-intel）。 */
+export interface ThreatIntelFeed {
+  name: string
+  url: string
+  interval_s: number
+  action: string
+  category?: string | null
+  confidence: number
+  /** 最近一次同步的 wall-clock 纳秒；0 表示本进程还没同步过。 */
+  last_sync_ns: number
+  last_added: number
+  last_skipped: number
+  last_ok: boolean
+  last_error?: string | null
+}
+
 export interface PortAclEntry {
   protocol: string
   dport: string
@@ -136,6 +152,13 @@ export interface SeriesPoint {
   dps: number
   passed: number
   dropped: number
+  /**
+   * 逐原因累计拦截计数（v0.5.5 分析页）。
+   *
+   * 后端时序点是「累计快照」，降采样时取桶内最后一个值，因此相邻两点相减
+   * 就是该区间的真实增量——分析页据此画「拦截原因构成」并算窗口合计。
+   */
+  reasons?: Record<string, number>
 }
 
 /** 访问令牌角色（v0.5.0）：admin 可写，readonly 只读。 */

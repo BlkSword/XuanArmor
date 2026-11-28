@@ -7,8 +7,9 @@ import KpiCard from '../components/KpiCard.vue'
 import PanelCard from '../components/PanelCard.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import IpLink from '../components/IpLink.vue'
+import TimeRange from '../components/TimeRange.vue'
 import { api } from '../api/client'
-import { range, rangeLabel, seriesLoading, setRange, store, toast } from '../stores/app'
+import { range, rangeLabel, seriesLoading, store, toast } from '../stores/app'
 import type { AttackEvent, ConfigSnapshot, MapUsage, MapUsageEntry, ModuleState } from '../api/types'
 import { fmtAgo, fmtCompact, fmtInt, fmtPercent, fmtRate, fmtTime } from '../utils/format'
 import { openDrawer } from '../stores/ui'
@@ -203,6 +204,84 @@ function moduleStat(m: ModuleState) {
   const c = fmtCompact(s.value[m.statsKey] as number)
   return c.value + c.unit
 }
+
+/**
+ * 「需要你决定」——总览第一屏不再只是指标，而是把当下可操作的事项排出来。
+ * 全部由已有数据推导（stats / mapUsage / hub），不新增请求、不猜数据。
+ */
+interface TodoItem {
+  tone: 'bad' | 'warn' | 'ok'
+  title: string
+  detail: string
+  actions: { label: string; kind?: 'danger' | 'primary'; run: () => void }[]
+}
+
+const todos = computed<TodoItem[]>(() => {
+  const out: TodoItem[] = []
+  const st = s.value
+  if (!st) return out
+
+  if ((st as Record<string, unknown>).xdp_attached === false) {
+    out.push({
+      tone: 'bad',
+      title: 'XDP 未挂载，当前所有流量不经过清洗',
+      detail: '检查网卡名、驱动是否支持 native，或改用 generic 模式后重启',
+      actions: [
+        { label: '查看设置', kind: 'primary', run: () => router.push('/settings') },
+        { label: '看审计', run: () => router.push('/audit') },
+      ],
+    })
+  }
+
+  const lv = st.danger_level || 0
+  if (lv >= 2) {
+    out.push({
+      tone: lv >= 3 ? 'bad' : 'warn',
+      title: '危险等级 L' + lv + '（' + dangerLabel.value + '）：系统已自动升级防御',
+      detail: 'CPU / DPS 触发 Danger Signal，检查是否需要扩大规格或上游清洗',
+      actions: [
+        { label: '看趋势', kind: 'primary', run: () => router.push('/analytics') },
+        { label: '看事件', run: () => router.push('/attacks') },
+      ],
+    })
+  }
+
+  const usage = mapUsage.value
+  if (usage && usage.maps.length) {
+    const worst = [...usage.maps].sort((a, b) => b.ratio - a.ratio)[0]
+    if (worst.ratio >= usage.warn_threshold) {
+      out.push({
+        tone: worst.ratio >= 0.95 ? 'bad' : 'warn',
+        title: worst.name + ' 水位 ' + Math.round(worst.ratio * 100) + '%，接近上限',
+        detail: '达上限后新表项会被 LRU 淘汰，可能出现漏拦或封禁失效',
+        actions: [
+          { label: '看表项', kind: 'primary', run: () => document.getElementById('map-usage')?.scrollIntoView({ behavior: 'smooth' }) },
+          { label: '调参', run: () => router.push('/settings') },
+        ],
+      })
+    }
+  }
+
+  const hubConfigured = hub.value.url && hub.value.url !== '—'
+  if (hubConfigured && !hub.value.connected) {
+    out.push({
+      tone: 'warn',
+      title: 'Hub 已配置但未连接',
+      detail: hub.value.url + ' · 节点策略无法同步，跨节点封禁会落后',
+      actions: [{ label: '看节点', kind: 'primary', run: () => router.push('/nodes') }],
+    })
+  }
+
+  if (!st.current_dps && lv <= 1 && out.length === 0) {
+    out.push({
+      tone: 'ok',
+      title: '当前无需处置',
+      detail: '无持续丢包、表项水位正常、防御模块运行中',
+      actions: [{ label: '看分析', run: () => router.push('/analytics') }],
+    })
+  }
+  return out
+})
 </script>
 
 <template>
@@ -213,14 +292,37 @@ function moduleStat(m: ModuleState) {
         更新于 <span class="mono">{{ store.lastUpdated ? fmtTime(store.lastUpdated * 1e6) : '—' }}</span> · 每 3s 自动刷新
       </div>
       <div class="page-actions">
-        <div class="segmented">
-          <button v-for="r in (['15m', '1h', '24h'] as const)" :key="r" :class="{ active: range === r }" @click="setRange(r)">
-            {{ r === '15m' ? '15 分钟' : r === '1h' ? '1 小时' : '24 小时' }}
-          </button>
-        </div>
+        <TimeRange />
         <button class="btn btn-sm" @click="router.push('/attacks')">查看攻击事件</button>
       </div>
     </div>
+
+    <section v-if="todos.length" class="todo-sec">
+      <div class="todo-h">
+        <span class="todo-idx">01</span>
+        <h2>需要你决定</h2>
+        <span class="todo-note">{{ todos.length }} 项 · 按影响排序</span>
+        <span class="spacer"></span>
+        <button class="btn btn-ghost btn-sm" @click="router.push('/analytics')">进入分析 →</button>
+      </div>
+      <div class="todo-list">
+        <div v-for="(t, i) in todos" :key="i" class="todo-item" :class="t.tone">
+          <span class="todo-bar"></span>
+          <div class="todo-main">
+            <div class="todo-title">{{ t.title }}</div>
+            <div class="todo-detail">{{ t.detail }}</div>
+          </div>
+          <div class="todo-actions">
+            <button
+              v-for="a in t.actions" :key="a.label"
+              class="btn btn-sm"
+              :class="{ 'btn-danger': a.kind === 'danger', 'btn-primary': a.kind === 'primary' }"
+              @click="a.run()"
+            >{{ a.label }}</button>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <div class="kpis">
       <KpiCard label="当前 PPS" :value="s?.current_pps || 0" format="int" :spark="ppsSpark" tone="accent" :foot="`峰值 ${fmtRate(peakPps)}`" />
@@ -362,6 +464,7 @@ function moduleStat(m: ModuleState) {
       </PanelCard>
 
       <PanelCard
+        id="map-usage"
         title="表项水位"
         :sub="`使用率 ≥ ${fmtPercent(mapUsage?.warn_threshold ?? 0.8, 0)} 触发告警`"
         flush

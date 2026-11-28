@@ -179,6 +179,7 @@ pub async fn run(
         .route("/", get(index_handler))
         .route("/api/stats", get(stats_handler))
         .route("/api/metrics/series", get(metrics_series_handler))
+        .route("/api/metrics/rollup", get(metrics_rollup_handler))
         .route(
             "/api/config",
             get(config_handler).patch(patch_config_handler),
@@ -222,6 +223,7 @@ pub async fn run(
             get(list_l7_patterns_handler).post(set_l7_patterns_handler),
         )
         .route("/api/geoip/reload", post(reload_geoip_handler))
+        .route("/api/threat-intel", get(list_threat_intel_handler))
         .route("/api/threat-intel/sync", post(sync_threat_intel_handler))
         .route("/api/hub/status", get(hub_status_handler))
         .route("/api/hub/proxy/stats", get(hub_proxy_stats_handler))
@@ -1058,6 +1060,17 @@ struct SeriesQuery {
 }
 
 #[derive(Deserialize)]
+struct RollupQuery {
+    /// 回看小时数；缺省 168（7 天），上限 720（30 天）。
+    #[serde(default = "default_rollup_hours")]
+    hours: u64,
+}
+
+fn default_rollup_hours() -> u64 {
+    168
+}
+
+#[derive(Deserialize)]
 struct AttackerSeriesQuery {
     ip: String,
     #[serde(default = "default_series_duration")]
@@ -1143,6 +1156,15 @@ struct TrafficSeriesPoint {
     dps: Option<u64>,
     pps: Option<u64>,
     has_data: bool,
+    // v0.5.5：补齐分析页需要但此前没暴露的计数
+    port_rate_blocked: u64,
+    fragment_blocked: u64,
+    conn_track_blocked: u64,
+    tcp_rst_sent: u64,
+    trust_trusted: u64,
+    trust_neutral: u64,
+    trust_suspicious: u64,
+    trust_malicious: u64,
 }
 
 impl From<&crate::timeseries::MetricPoint> for TrafficSeriesPoint {
@@ -1160,6 +1182,14 @@ impl From<&crate::timeseries::MetricPoint> for TrafficSeriesPoint {
             dps: p.dps,
             pps: p.pps,
             has_data: p.has_data,
+            port_rate_blocked: p.port_rate_blocked,
+            fragment_blocked: p.fragment_blocked,
+            conn_track_blocked: p.conn_track_blocked,
+            tcp_rst_sent: p.tcp_rst_sent,
+            trust_trusted: p.trust_trusted,
+            trust_neutral: p.trust_neutral,
+            trust_suspicious: p.trust_suspicious,
+            trust_malicious: p.trust_malicious,
         }
     }
 }
@@ -1201,6 +1231,66 @@ async fn metrics_series_handler(
         "series": slim,
         "points": point_count,
         "downsampled": point_count < raw_len,
+    }))
+}
+
+/// 小时级回看（v0.5.5）：7d/30d 窗口由 rollup 桶支撑。
+///
+/// 返回的计数是窗口内的累计值（从最老的桶开始累加），这样前端仍用
+/// “相邻两点相减 = 区间增量”的同一套逻辑，不需要区分两种数据源。
+async fn metrics_rollup_handler(
+    State(state): State<Arc<WebState>>,
+    Query(q): Query<RollupQuery>,
+) -> Json<serde_json::Value> {
+    let hours = q.hours.clamp(1, 24 * 30);
+    let buckets = state.stats.timeseries.read().await.rollup_snapshot(hours);
+    let offset_ns = wall_clock_offset_ns();
+    let mut acc = [0u64; 12];
+    let slim: Vec<serde_json::Value> = buckets
+        .iter()
+        .map(|b| {
+            acc[0] += b.blacklist;
+            acc[1] += b.rate_limit;
+            acc[2] += b.syn_flood;
+            acc[3] += b.l7;
+            acc[4] += b.adaptive;
+            acc[5] += b.udp_flood;
+            acc[6] += b.icmp_flood;
+            acc[7] += b.geoip;
+            acc[8] += b.port_rate;
+            acc[9] += b.fragment;
+            acc[10] += b.conn_track;
+            acc[11] += b.tcp_rst;
+            serde_json::json!({
+                "timestamp": b.hour_start,
+                "timestamp_ns": monotonic_to_wall_ns(
+                    b.hour_start.saturating_mul(1_000_000_000),
+                    offset_ns
+                ),
+                "pps": b.passed / 3600,
+                "dps": b.dropped / 3600,
+                "has_data": b.passed + b.dropped > 0,
+                "peak_pps": b.peak_pps,
+                "peak_dps": b.peak_dps,
+                "blacklist_blocked": acc[0],
+                "rate_limited": acc[1],
+                "syn_flood_blocked": acc[2],
+                "l7_blocked": acc[3],
+                "adaptive_blocked": acc[4],
+                "udp_flood_blocked": acc[5],
+                "icmp_flood_blocked": acc[6],
+                "geoip_blocked": acc[7],
+                "port_rate_blocked": acc[8],
+                "fragment_blocked": acc[9],
+                "conn_track_blocked": acc[10],
+                "tcp_rst_sent": acc[11],
+            })
+        })
+        .collect();
+    Json(serde_json::json!({
+        "buckets": slim,
+        "hours": hours,
+        "count": slim.len(),
     }))
 }
 
@@ -1290,6 +1380,41 @@ async fn reload_geoip_handler(
         .await
         .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok("GeoIP 已重新加载")
+}
+
+/// 威胁情报 feed 列表（v0.5.5）：配置里的 feed + 进程内的最近同步状态。
+///
+/// 之前只有 POST /sync，控制台无法知道有哪些 feed、上次同步是否成功，
+/// 所以名单页的“情报源”只能显示一个数量。
+async fn list_threat_intel_handler(State(state): State<Arc<WebState>>) -> Json<serde_json::Value> {
+    let feeds = state
+        .control
+        .runtime
+        .read()
+        .await
+        .threat_intel_feeds
+        .clone();
+    let status = crate::threat_intel::status_snapshot();
+    let items: Vec<serde_json::Value> = feeds
+        .iter()
+        .map(|f| {
+            let st = status.get(&f.name);
+            serde_json::json!({
+                "name": f.name,
+                "url": f.url,
+                "interval_s": f.interval_s,
+                "action": f.action,
+                "category": f.category,
+                "confidence": f.confidence,
+                "last_sync_ns": st.map(|s| s.last_sync_ns).unwrap_or(0),
+                "last_added": st.map(|s| s.last_added).unwrap_or(0),
+                "last_skipped": st.map(|s| s.last_skipped).unwrap_or(0),
+                "last_ok": st.map(|s| s.last_ok).unwrap_or(false),
+                "last_error": st.and_then(|s| s.last_error.clone()),
+            })
+        })
+        .collect();
+    Json(serde_json::json!({ "items": items, "count": items.len() }))
 }
 
 async fn sync_threat_intel_handler(State(state): State<Arc<WebState>>) -> &'static str {

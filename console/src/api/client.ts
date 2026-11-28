@@ -2,7 +2,8 @@ import * as mock from './mock'
 import type {
   AttackEvent, AttackEventPage, AuditEntry, AuditVerifyReport, BlockEntry, ConfigSnapshot, CreatedToken,
   HubNode, HubStatus, IpDetail, L7Pattern, MapUsage, ModuleState, NotifyConfig, NotifyDelivery, PacketPage,
-  PacketSample, PageResult, PortAclEntry, ProtectionProject, RawObject, Role, SeriesPoint, Stats, TokenInfo,
+  PacketSample, PageResult, PortAclEntry, ProtectionProject, RawObject, Role, SeriesPoint, Stats,
+  ThreatIntelFeed, TokenInfo,
   TokenListResponse, VersionInfo, WhitelistEntry,
 } from './types'
 import { reasonLabel } from '../utils/format'
@@ -122,14 +123,25 @@ function normalizeModule(raw: unknown): ModuleState {
 }
 
 function normalizeSeries(raw: unknown): SeriesPoint[] {
-  const list = Array.isArray(raw) ? raw : asList(asRaw(raw).series)
+  const box = asRaw(raw)
+  const list = Array.isArray(raw) ? raw : asList(box.series ?? box.buckets)
   return list.map((item) => {
     const p = asRaw(item)
     const ns = num(p.timestamp_ns)
     const ms = ns > 0 ? Math.round(ns / 1e6) : num(p.timestamp) * 1000
     const dropped = num(p.dps ?? p.dropped)
     const pps = num(p.pps)
-    return { t: ms, pps, dps: dropped, passed: Math.max(0, pps - dropped), dropped }
+    // 逐原因累计计数：只有后端 slim 投影里存在时才带上，旧版本/ mock 允许缺失。
+    const reasons: Record<string, number> = {}
+    for (const key of ['blacklist_blocked', 'rate_limited', 'syn_flood_blocked', 'l7_blocked',
+      'adaptive_blocked', 'udp_flood_blocked', 'icmp_flood_blocked', 'geoip_blocked',
+      'port_rate_blocked', 'fragment_blocked', 'conn_track_blocked', 'tcp_rst_sent']) {
+      const v = num(p[key])
+      if (v > 0) reasons[key] = v
+    }
+    const point: SeriesPoint = { t: ms, pps, dps: dropped, passed: Math.max(0, pps - dropped), dropped }
+    if (Object.keys(reasons).length) point.reasons = reasons
+    return point
   })
 }
 
@@ -410,6 +422,19 @@ export const api = {
     return r ? normalizeSeries(r) : []
   },
   /**
+   * 小时级回看（v0.5.5）：7d/30d 窗口。
+   *
+   * 服务端用小时桶累加，返回的计数是窗口内累计值，和 /metrics/series 一样可以
+   * 直接做相邻两点相减；短窗口（<=24h）仍走 series 的 10s 采样。
+   */
+  async metricsRollup(hours = 168): Promise<SeriesPoint[]> {
+    if (state.mode === 'mock') {
+      return mock.makeSeries(Math.min(24, Math.max(6, Math.round(hours / 6))))
+    }
+    const r = await fetchOrNull<unknown>(`/api/metrics/rollup?hours=${Math.max(1, Math.floor(hours))}`)
+    return r ? normalizeSeries(r) : []
+  },
+  /**
    * 攻击事件（v0.5.4 服务端分页）。
    *
    * 服务端只保留最近 1000 条环形缓冲；`total` 是窗口内过滤后的条数，
@@ -631,6 +656,28 @@ export const api = {
     if (state.mode === 'mock') return { ok: true }
     await mutate('/api/geoip/reload', {})
     return { ok: true }
+  },
+  /** 威胁情报 feed 列表 + 最近同步状态（v0.5.5）。 */
+  async threatIntel(): Promise<ThreatIntelFeed[]> {
+    if (state.mode === 'mock') return []
+    const r = await fetchOrNull<unknown>('/api/threat-intel')
+    const list = asList(asRaw(r).items)
+    return list.map((item) => {
+      const x = asRaw(item)
+      return {
+        name: str(x.name, '—'),
+        url: str(x.url),
+        interval_s: num(x.interval_s, 3600),
+        action: str(x.action, 'drop'),
+        category: x.category != null ? String(x.category) : null,
+        confidence: num(x.confidence, 0),
+        last_sync_ns: num(x.last_sync_ns),
+        last_added: num(x.last_added),
+        last_skipped: num(x.last_skipped),
+        last_ok: x.last_ok === true,
+        last_error: x.last_error != null ? String(x.last_error) : null,
+      }
+    })
   },
   async syncThreatIntel() {
     if (state.mode === 'mock') return { ok: true }

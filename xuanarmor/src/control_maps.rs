@@ -135,6 +135,10 @@ pub(crate) fn init_protection_projects_map(
     // 避免中途出错把旧策略清掉却只写入一部分新策略。
     let mut entries: Vec<(ProjectPolicyKey, ProjectPolicy)> = Vec::new();
     for (i, proj) in projects.iter().enumerate() {
+        // 停用的项目不写进 map：列表里保留配置，数据面不生效。
+        if !proj.enabled {
+            continue;
+        }
         let protocol = match proj.protocol.to_lowercase().as_str() {
             "any" => 0u8,
             "tcp" => 6u8,
