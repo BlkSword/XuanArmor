@@ -247,6 +247,11 @@ pub struct GlobalStats {
     pub port_rate_blocked: u64,
     /// 连接跟踪模块拦截计数
     pub conn_track_blocked: u64,
+    /// XDP_TX 回包数量（SYN Cookie 挑战应答，v0.5.6）。
+    ///
+    /// 这类包既不放行也不丢弃：以前只记 syn_flood_blocked，导致
+    /// total_packets != total_passed + total_dropped，看板"通过/丢弃"之和永远对不上总量。
+    pub xdp_tx_challenged: u64,
     /// Trust PASS 采样计数（per-CPU）
     pub trust_pass_sample: u32,
     /// Trust DROP 采样计数（per-CPU）
@@ -322,13 +327,25 @@ pub struct PacketSample {
     pub dst_port: u16,
     /// 0=drop, 1=pass
     pub action: u8,
+    /// 对齐填充（显式声明，避免 repr(C) 隐式 padding）
+    pub padding: u8,
     pub rule_id: u16,
     pub packet_len: u16,
-    /// payload_sample 中有效字节数
-    pub payload_bytes: u8,
-    pub payload_sample: [u8; 64],
+    /// packet_sample 中有效字节数（v0.5.6：从以太网头开始计）
+    pub sample_bytes: u8,
+    /// IPv4 TTL / IPv6 hop limit（0 表示非 IP 或未解析）
+    pub ttl: u8,
+    /// TCP 标志位原值（0 表示非 TCP）
+    pub tcp_flags: u8,
+    /// IP 头长度（字节，0 表示未解析）
+    pub ip_hdr_len: u8,
+    /// 从以太网头开始的原始字节：含 L2/L3 头、传输层头与载荷前部。
+    ///
+    /// v0.5.6 之前这里复制的是 L7 载荷，SYN/ACK 这类没有载荷的包采到的全是 0，
+    /// 控制台"原始包数据"因此永远是空的。现在改为整帧采样，能直接看到 IP/TCP 头。
+    pub packet_sample: [u8; 64],
     /// 显式尾部填充，保证 repr(C) 无隐式未初始化 padding
-    pub padding: [u8; 4],
+    pub tail_padding: [u8; 8],
 }
 
 /// 速率限制参数（内嵌到 RATE_LIMIT_CFG Map）

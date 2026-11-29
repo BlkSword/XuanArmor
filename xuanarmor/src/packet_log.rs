@@ -18,8 +18,22 @@ pub struct PacketSampleEntry {
     pub action: u8,
     pub rule_id: u16,
     pub packet_len: u16,
-    pub payload_bytes: u8,
-    pub payload_hex: String,
+    /// 采样到的原始字节数（从以太网头开始，v0.5.6）
+    pub sample_bytes: u8,
+    /// 原始字节 hex（含 L2/L3/L4 头）
+    pub packet_hex: String,
+    /// 可打印 ASCII 预览（不可见字节用 '.' 代替）
+    pub ascii_preview: String,
+    /// IPv4 TTL（IPv6 为 hop limit），0 = 未解析
+    pub ttl: u8,
+    /// TCP 标志位原值（bit0=FIN … bit5=URG），0 = 非 TCP
+    pub tcp_flags: u8,
+    /// IP 头长度（字节）
+    pub ip_hdr_len: u8,
+    /// 命中规则的展示名（含 rule_id 回退）
+    pub rule: String,
+    /// PASS / DROP / TX
+    pub action_name: String,
 }
 
 impl From<PacketSample> for PacketSampleEntry {
@@ -56,7 +70,7 @@ impl From<PacketSample> for PacketSampleEntry {
                 IpKey::default()
             }
         };
-        let payload = &sample.payload_sample[..sample.payload_bytes as usize];
+        let sampled = &sample.packet_sample[..sample.sample_bytes as usize];
         Self {
             timestamp_ns: sample.timestamp_ns,
             src_ip: format_ip_key(&src_key),
@@ -68,10 +82,30 @@ impl From<PacketSample> for PacketSampleEntry {
             action: if sample.action == 1 { 2 } else { 1 },
             rule_id: sample.rule_id,
             packet_len: sample.packet_len,
-            payload_bytes: sample.payload_bytes,
-            payload_hex: bytes_to_hex(payload),
+            sample_bytes: sample.sample_bytes,
+            packet_hex: bytes_to_hex(sampled),
+            ascii_preview: bytes_to_ascii(sampled),
+            ttl: sample.ttl,
+            tcp_flags: sample.tcp_flags,
+            ip_hdr_len: sample.ip_hdr_len,
+            rule: crate::web::rule_display_name(sample.rule_id).to_string(),
+            // 注意：eBPF 原始 action 是 0=DROP / 1=PASS，条目里统一成 1=DROP / 2=PASS，
+            // 名称必须按转换后的值取，否则会显示成 ACTION_0。
+            action_name: if sample.action == 1 {
+                "PASS".to_string()
+            } else {
+                "DROP".to_string()
+            },
         }
     }
+}
+
+/// 预览：可打印字符原样保留，其余用 '.'，便于一眼看出 HTTP/SSH 之类的明文特征。
+fn bytes_to_ascii(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' })
+        .collect()
 }
 
 fn bytes_to_hex(bytes: &[u8]) -> String {

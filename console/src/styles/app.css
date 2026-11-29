@@ -321,6 +321,14 @@ h1, h2, h3, h4 { margin: 0; }
   border-left-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--border);
 }
+/* 侧边栏项：图标 + 文本（v0.5.6 重做，此前只有文字） */
+.nav-ico {
+  width: 15px; height: 15px; flex: none;
+  color: var(--text-3); transition: color .15s ease;
+}
+.nav-item:hover .nav-ico { color: var(--text-2); }
+.nav-item.active .nav-ico { color: var(--accent); }
+.nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-badge {
   margin-left: auto; font-family: var(--font-mono); font-size: 10.5px;
   color: var(--text-3); background: var(--surface-hover);
@@ -329,6 +337,11 @@ h1, h2, h3, h4 { margin: 0; }
 }
 .side-foot { border-top: 1px solid var(--border); padding: 8px 14px; flex: none; }
 .side-foot .state { font-size: 11px; }
+.side-status {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 10.5px; color: var(--text-3);
+}
+.side-status .side-ver { margin-left: auto; color: var(--text-3); }
 
 /* ---------------------------------------------------------------- 顶栏 */
 .topbar {

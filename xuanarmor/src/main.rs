@@ -1541,6 +1541,7 @@ async fn sync_global_stats(ebpf: Arc<tokio::sync::Mutex<Ebpf>>, stats: Arc<crate
                         acc.other_dropped += v.other_dropped;
                         acc.fragment_blocked += v.fragment_blocked;
                         acc.port_rate_blocked += v.port_rate_blocked;
+                        acc.xdp_tx_challenged += v.xdp_tx_challenged;
                     }
                     tracing::debug!(
                         "sync_global_stats total_packets={} total_dropped={} blacklist_blocked={} geoip_blocked={} rst_sent={} rst_fail={} rst_attempt={}",
@@ -1563,6 +1564,9 @@ async fn sync_global_stats(ebpf: Arc<tokio::sync::Mutex<Ebpf>>, stats: Arc<crate
         stats
             .total_passed
             .store(acc.total_passed, Ordering::Relaxed);
+        stats
+            .xdp_tx_challenged
+            .store(acc.xdp_tx_challenged, Ordering::Relaxed);
         stats
             .syn_flood_blocked
             .store(acc.syn_flood_blocked, Ordering::Relaxed);
