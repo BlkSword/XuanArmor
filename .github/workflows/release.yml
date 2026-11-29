@@ -81,7 +81,7 @@ jobs:
           diff -q dist/index.html ../xuanarmor/web/app.html
 
       - name: Build userspace for integration tests
-        run: cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
+        run: cargo +stable build --package xuanarmor --target x86_64-unknown-linux-musl --release
 
       - name: Integration tests (netns + SYN proxy options)
         env:
@@ -97,8 +97,8 @@ jobs:
       # ─────────────────────────── 产物构建 ───────────────────────────
       - name: Build userspace release binaries
         run: |
-          cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
-          cargo build --package xuanarmor-hub --release
+          cargo +stable build --package xuanarmor --target x86_64-unknown-linux-musl --release
+          cargo +stable build --package xuanarmor-hub --release
 
       - name: Prepare release assets
         run: |
