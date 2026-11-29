@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 控制台信息架构 v3 与回看分析
+## 0.5.5 (2026-11-29) — 控制台信息架构 v3、回看分析、自更新与审阅缺陷修复
 
 ### 新增
 
@@ -21,8 +21,6 @@
   `j/k/x/b/Enter` 与 `?ip=` 深链；设置页新增「外观」（主题 + 4 套配色）。
 - **配色与动效**：默认切到冷灰 + 电光青（另有深色酸绿、石墨单色、经典蓝可切），动效全部手写零依赖
   （KPI 数字滚动、面板入场、主按钮扫光），并在 `prefers-reduced-motion` 下关闭。
-
-### 新增
 
 - **`xuanarmor upgrade` 可以自己查版本并下载了**（v0.5.5）：省略 `--binary` 时自动查询 GitHub
   最新 Release、按 musl→gnu 选资产、校验 SHA256SUMS（缺失时告警而不是静默安装），再走原有的
@@ -59,12 +57,12 @@
   情报源、默认色板），并在测试机上跑通：`ok: true`、`pageErrors: 0`。
 - 新增 `test_validate_projects_rejects_duplicate_names`；全量 `cargo fmt/clippy/test` 与 eBPF 构建通过。
 
-## Unreleased — v0.5.5 审阅缺陷修复
+### 2026-11 审阅缺陷修复（P0 / P1 / P2）
 
 > 来源：2026-11-26 全量代码审阅（docs/review-issues-2026-11.md）。
 > 本版集中修复 P0/P1/P2 共 20 项缺陷，并补齐 CI 集成测试与发布前测试门禁。
 
-### 修复 — P0（数据面 / 认证）
+#### 修复 — P0（数据面 / 认证）
 
 - **TCP 端口聚合限速在默认配置下对 SYN 不可达**（P0-1）：IPv4 + SYN Proxy 开启时，
   check_tcp_drop 的 SYN Proxy 分支无论是否挑战都会直接返回，位于其后的端口聚合限速
@@ -80,7 +78,7 @@
   浏览器侧现在只依赖 Cookie：删除内存令牌与 Authorization 注入，登录成功后清空输入框。
   CLI/TUI/Hub 的 Bearer 认证不受影响。
 
-### 修复 — P1（Hub / CI / 测试可信度）
+#### 修复 — P1（Hub / CI / 测试可信度）
 
 - **Hub 限流按可伪造的 node_name 分桶**（P1-4）：master Token 下换名字即可拿新桶，
   且桶表只增不减。现在按认证身份分桶（节点 Token 用节点名；master Token 用源 IP，
@@ -105,7 +103,7 @@
 - **release.yml 无测试门禁**（P1-13）：发布前强制 fmt / clippy / 单测 / 控制台构建一致性 /
   netns 集成测试；工具链与 ci.yml 对齐（固定 nightly）；补齐 libelf-dev 与 musl 链接器软链。
 
-### 修复 — P2（工程债 / 前端 / 文档）
+#### 修复 — P2（工程债 / 前端 / 文档）
 
 - **文档版本漂移**（P2-14）：ROADMAP 版本与焦点、capability/capacity 版本行、
   README/AGENTS 控制台体积（271KB / gzip 91KB）、benchmark 单测数量（90 项）已同步。
@@ -131,7 +129,7 @@
   会对"重复攻击"独立拉黑，导致 soft 模式用例误报 `blacklist=1`。已在两个用例中显式
   `enabled = false`，让断言只反映 `[rate_limit].block_mode` 本身。
 
-### 变更 — 升级注意
+#### 变更 — 升级注意
 
 - **Cargo.lock 重新生成**：仓库锁文件仍停留在 v0.4.7，缺少 v0.5.x 新增依赖
   （sha2/lettre/flate2 等），远端构建会隐式改写。本版提交完整锁文件。
@@ -142,7 +140,7 @@
   直接用 curl/脚本访问 API 时仍按原方式携带 Bearer。
 - 全局 API 限流默认开启：高频脚本需设置 XUANARMOR_API_RATE_LIMIT 或降低请求速率。
 
-### 验证（2026-11-28，Linux 测试机 Ubuntu 24.04 / 内核 6.8 / 8 vCPU）
+#### 验证（2026-11-28，Linux 测试机 Ubuntu 24.04 / 内核 6.8 / 8 vCPU）
 
 构建与静态检查：
 
@@ -181,14 +179,14 @@
 > 重构后（control_maps / node_stats 拆分）复跑了 clippy、90 项单测、netns/v050/api_control/hub_node，
 > 以及其余 6 个脚本，全部通过。
 
-### 附带改进
+#### 附带改进
 
 - **`xuanarmor-common` feature 拆分**：新增 `serde` feature（仅 serde 派生），
   Hub 改用它后不再编译 aya —— Hub 可在 Windows/轻量 CI 上直接 `cargo check` / `cargo test`，
   本轮正是借此发现并修复了 `get_rules` 审计里 `Option<RuleBundle>::len()` 的编译错误。
 - 修复 `[profile]` 警告来源说明：`xuanarmor-ebpf/Cargo.toml` 中的 profile 段会被忽略（既有行为，未改动）。
 
-### 附带改进（工具链）
+#### 附带改进（工具链）
 
 - **`.sync_remote.py` 修复**：显式密码优先（此前只要本机有 `~/.ssh/id_ed25519` 就不会读
   `.remote_pass`，在只开 password 认证的测试机上必然失败）；递归创建远端目录
@@ -196,7 +194,7 @@
   `node_modules`/本地 `dist`/`design`（否则 SFTP 要传 3000+ 文件、130MB）；非交互环境
   不再调用 `getpass` 导致挂起。
 
-### 重构 — P2-16 上帝对象拆分
+#### 重构 — P2-16 上帝对象拆分
 
 - `web.rs` 2451 → **1947 行**：
   - 请求日志 / 请求体上限 / gzip / 安全响应头 / 统一错误类型 → `http_layers.rs`（214 行）；
