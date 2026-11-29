@@ -100,7 +100,7 @@ jobs:
       - name: Build eBPF
         run: cargo xtask build-ebpf
       - name: Build userspace
-        run: cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
+        run: cargo +stable build --package xuanarmor --target x86_64-unknown-linux-musl --release
 
   unit-tests:
     runs-on: ubuntu-latest
@@ -192,7 +192,7 @@ jobs:
       - name: Build eBPF
         run: cargo +nightly-2026-07-31 build --package xuanarmor-ebpf --target bpfel-unknown-none -Z build-std=core --release
       - name: Build userspace
-        run: cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
+        run: cargo +stable build --package xuanarmor --target x86_64-unknown-linux-musl --release
       - name: Run integration tests
         env:
           SKIP_BUILD: "1"
@@ -257,8 +257,8 @@ jobs:
       - name: Build eBPF + userspace + hub
         run: |
           cargo +nightly-2026-07-31 build --package xuanarmor-ebpf --target bpfel-unknown-none -Z build-std=core --release
-          cargo build --package xuanarmor --target x86_64-unknown-linux-musl --release
-          cargo build --package xuanarmor-hub --release
+          cargo +stable build --package xuanarmor --target x86_64-unknown-linux-musl --release
+          cargo +stable build --package xuanarmor-hub --release
       - name: api_control_test
         run: sudo --preserve-env=SKIP_BUILD,XUANARMOR_EBPF_TOOLCHAIN,CARGO,CARGO_HOME,RUSTUP_HOME bash tests/api_control_test.sh
       - name: blacklist_reason_test
