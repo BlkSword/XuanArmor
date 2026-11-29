@@ -1244,7 +1244,6 @@ async fn metrics_rollup_handler(
 ) -> Json<serde_json::Value> {
     let hours = q.hours.clamp(1, 24 * 30);
     let buckets = state.stats.timeseries.read().await.rollup_snapshot(hours);
-    let offset_ns = wall_clock_offset_ns();
     let mut acc = [0u64; 12];
     let slim: Vec<serde_json::Value> = buckets
         .iter()
@@ -1263,10 +1262,8 @@ async fn metrics_rollup_handler(
             acc[11] += b.tcp_rst;
             serde_json::json!({
                 "timestamp": b.hour_start,
-                "timestamp_ns": monotonic_to_wall_ns(
-                    b.hour_start.saturating_mul(1_000_000_000),
-                    offset_ns
-                ),
+                // hour_start 已经是 wall-clock 秒，不需要再叠加单调时钟偏移
+                "timestamp_ns": b.hour_start.saturating_mul(1_000_000_000),
                 "pps": b.passed / 3600,
                 "dps": b.dropped / 3600,
                 "has_data": b.passed + b.dropped > 0,

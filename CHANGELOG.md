@@ -39,6 +39,10 @@
 - **LineChart 空序列产生 `L…Z` 非法路径**，导致面积图整条丢失。
 - **clippy `-D warnings` 失败**：移除 `xuanarmor` 中未使用的 `time` 依赖（`Cargo.lock` 同步）。
 
+- **小时 rollup 落盘**：新增 redb 表 `rollups`（键为 wall-clock 小时），启动时恢复、每 60 秒增量写入
+  并清理 30 天前数据，7 天/30 天回看在重启后仍连续。此前 rollup 只在内存，进程一重启历史即清零。
+  为此把桶的键从单调时钟改为 wall-clock（`time::wall_secs`），否则跨重启/改时钟后时间轴会错位。
+
 ### 测试
 
 - `console/scripts/wiring.mjs` 扩到 **33 项断言**（新 IA 页面、页签、深链、抽屉、配色、rollup、

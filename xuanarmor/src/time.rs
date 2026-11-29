@@ -35,3 +35,14 @@ pub fn monotonic_secs() -> u64 {
     }
     ts.tv_sec as u64
 }
+
+/// 返回 wall-clock 秒（Unix 纪元）。
+///
+/// 长期聚合（小时 rollup）用它做键：单调时钟在进程重启后仍可比，但换机器或跨重启
+/// 落盘时语义不稳，而 rollup 需要跨重启保留，必须是真正的时间轴。
+pub fn wall_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
