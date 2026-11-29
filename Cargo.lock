@@ -2923,7 +2923,7 @@ dependencies = [
 
 [[package]]
 name = "xuanarmor"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2959,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "xuanarmor-common"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "aya",
  "serde",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "xuanarmor-ebpf"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "aya-ebpf",
  "xuanarmor-common",
@@ -2975,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "xuanarmor-hub"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "axum",

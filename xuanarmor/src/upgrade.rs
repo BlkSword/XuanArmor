@@ -285,8 +285,7 @@ fn fetch_latest_release(opts: &UpgradeOptions) -> anyhow::Result<FetchOutcome> {
     let body = download(&api, 20).with_context(|| {
         "查询最新 Release 失败（国内网络可设置 XUANARMOR_GH_PROXY=https://gh-proxy.org/ 后重试）"
     })?;
-    let json: serde_json::Value =
-        serde_json::from_slice(&body).context("解析 Release 响应失败")?;
+    let json: serde_json::Value = serde_json::from_slice(&body).context("解析 Release 响应失败")?;
     let tag = json
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -302,9 +301,12 @@ fn fetch_latest_release(opts: &UpgradeOptions) -> anyhow::Result<FetchOutcome> {
     }
 
     let empty = Vec::new();
-    let assets = json.get("assets").and_then(|v| v.as_array()).unwrap_or(&empty);
-    let (asset_name, asset_url) =
-        pick_asset(assets).ok_or_else(|| anyhow!("Release v{latest} 中没有找到 xuanarmor 二进制资产"))?;
+    let assets = json
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty);
+    let (asset_name, asset_url) = pick_asset(assets)
+        .ok_or_else(|| anyhow!("Release v{latest} 中没有找到 xuanarmor 二进制资产"))?;
 
     let dir = opts.backup_root.join("download");
     fs::create_dir_all(&dir).with_context(|| format!("无法创建下载目录 {}", dir.display()))?;
@@ -586,7 +588,10 @@ mod tests {
     #[test]
     fn test_parse_sums_matches_star_and_plain() {
         let hash = "a".repeat(64);
-        let text = format!("{hash}  xuanarmor-x86_64-unknown-linux-musl\n{} *other\n", "b".repeat(64));
+        let text = format!(
+            "{hash}  xuanarmor-x86_64-unknown-linux-musl\n{} *other\n",
+            "b".repeat(64)
+        );
         assert_eq!(
             parse_sums(&text, "xuanarmor-x86_64-unknown-linux-musl"),
             Some(hash.clone())
