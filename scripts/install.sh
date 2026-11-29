@@ -309,10 +309,37 @@ build_local() {
         info "平滑升级完成（旧进程退出期间 XDP 继续挂载）"
         exit 0
     fi
+    stop_service_for_install
     install -m 0755 "$NEW_BIN" "$INSTALL_BIN"
 }
 
 BACKUP_ROOT="${XUANARMOR_BACKUP_DIR:-${ESHIELD_BACKUP_DIR:-/var/lib/xuanarmor/backup}}"
+
+# ── 停服时机（2026-11-29 线上事故）────────────────────────────────────────
+# 旧流程在**下载/构建之前**就停掉服务：一旦下载卡住或失败，机器会长时间无防护。
+# 现在改为「先下载校验，就绪后才停服」，并用 EXIT trap 兜底：只有脚本自己停了
+# 服务、且退出时服务仍未运行时，才把它拉起来。
+STOPPED_FOR_UPGRADE=0
+
+stop_service_for_install() {
+    if [ "$SKIP_SYSTEMD" != "1" ] && systemctl is-active --quiet xuanarmor 2>/dev/null; then
+        systemctl stop xuanarmor
+        STOPPED_FOR_UPGRADE=1
+        info "新二进制已就绪，已停止旧版本服务"
+    fi
+}
+
+restore_service_on_exit() {
+    local rc=$?
+    if [ "$STOPPED_FOR_UPGRADE" = "1" ] && [ "$SKIP_SYSTEMD" != "1" ]; then
+        if ! systemctl is-active --quiet xuanarmor 2>/dev/null; then
+            warn "安装未完成（退出码 ${rc}）且服务未运行，正在恢复 xuanarmor"
+            systemctl start xuanarmor 2>/dev/null || true
+        fi
+    fi
+    return $rc
+}
+trap restore_service_on_exit EXIT
 
 # 备份当前安装（升级/回滚用）：二进制 + 配置 + systemd 单元 + 版本号
 backup_current() {
@@ -425,6 +452,7 @@ download_release() {
         exit 0
     fi
 
+    stop_service_for_install
     install -m 0755 "$TMP_BIN" "$INSTALL_BIN"
     rm -f "$TMP_BIN"
 }
@@ -512,10 +540,8 @@ if [ -f "$INSTALL_BIN" ]; then
     UPGRADING=1
     BACKUP_DIR="$(backup_current)"
     info "检测到已安装版本，已备份到：${BACKUP_DIR}"
-    if [ "$SKIP_SYSTEMD" != "1" ] && systemctl is-active --quiet xuanarmor 2>/dev/null; then
-        systemctl stop xuanarmor
-        info "已停止旧版本服务，准备升级"
-    fi
+    # 这里**不停服**：平滑升级由 upgrade 子命令自己停/起；
+    # 回退到覆盖安装时，在真正写 $INSTALL_BIN 之前才停（见 stop_service_for_install）。
 fi
 
 if [ "$BUILD_MODE" = "1" ]; then

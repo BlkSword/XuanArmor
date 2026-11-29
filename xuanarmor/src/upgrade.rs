@@ -40,8 +40,28 @@ pub struct UpgradeOptions {
     pub exec_prefix: String,
 }
 
-pub fn run(opts: UpgradeOptions) -> anyhow::Result<()> {
+pub fn run(mut opts: UpgradeOptions) -> anyhow::Result<()> {
     crate::logging::init_tracing("info", false);
+    // 未指定 --binary 时自动查询并下载最新 Release（v0.5.5）。
+    // 旧行为是直接 bail「新二进制不存在: 」，用户会误以为"没有更新"。
+    if opts.binary.as_os_str().is_empty() {
+        match fetch_latest_release(&opts)? {
+            FetchOutcome::UpToDate(latest) => {
+                eprintln!(
+                    "[upgrade] 已是最新版本 {latest}（当前 {}），无需升级",
+                    current_running_version()
+                );
+                return Ok(());
+            }
+            FetchOutcome::Downloaded(path, version) => {
+                eprintln!(
+                    "[upgrade] 已下载 v{version} 到 {}，开始平滑升级",
+                    path.display()
+                );
+                opts.binary = path;
+            }
+        }
+    }
     if !opts.binary.exists() {
         bail!("新二进制不存在: {}", opts.binary.display());
     }
@@ -172,6 +192,155 @@ pub fn rollback(opts: UpgradeOptions, backup_dir: &Path) -> anyhow::Result<()> {
 }
 
 // ───────────────────────── helpers ─────────────────────────
+
+/// 未指定 --binary 时，从 GitHub 最新 Release 下载对应二进制。
+enum FetchOutcome {
+    /// 已经是最新版本，携带最新版本号。
+    UpToDate(String),
+    /// 下载完成，携带本地路径与版本号。
+    Downloaded(PathBuf, String),
+}
+
+fn current_running_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// 支持国内加速站：XUANARMOR_GH_PROXY=https://gh-proxy.org/
+fn gh_proxy_prefix() -> String {
+    match std::env::var("XUANARMOR_GH_PROXY") {
+        Ok(v) if !v.trim().is_empty() => format!("{}/", v.trim().trim_end_matches('/')),
+        _ => String::new(),
+    }
+}
+
+fn http_client(timeout_s: u64) -> anyhow::Result<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(timeout_s))
+        .user_agent(concat!("XuanArmor/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .context("初始化 HTTP 客户端失败")
+}
+
+fn download(url: &str, timeout_s: u64) -> anyhow::Result<Vec<u8>> {
+    let resp = http_client(timeout_s)?
+        .get(url)
+        .send()
+        .with_context(|| format!("下载失败: {url}"))?;
+    if !resp.status().is_success() {
+        bail!("下载失败: {url} 返回 HTTP {}", resp.status());
+    }
+    Ok(resp.bytes().context("读取下载内容失败")?.to_vec())
+}
+
+/// 从 Release 资产里挑一个本机可用的二进制：优先 musl，其次 gnu，最后任意非 hub 的 xuanarmor-*。
+fn pick_asset(assets: &[serde_json::Value]) -> Option<(String, String)> {
+    let find = |name: &str| {
+        assets.iter().find(|a| {
+            a.get("name").and_then(|v| v.as_str()) == Some(name)
+                && a.get("browser_download_url").is_some()
+        })
+    };
+    let preferred = [
+        "xuanarmor-x86_64-unknown-linux-musl",
+        "xuanarmor-x86_64-unknown-linux-gnu",
+    ];
+    let chosen = preferred.iter().find_map(|n| find(n)).or_else(|| {
+        assets.iter().find(|a| {
+            let n = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            n.starts_with("xuanarmor-") && !n.contains("hub")
+        })
+    })?;
+    let name = chosen.get("name")?.as_str()?.to_string();
+    let url = chosen.get("browser_download_url")?.as_str()?.to_string();
+    Some((name, url))
+}
+
+/// 从 SHA256SUMS 文本里取指定文件的哈希（格式："<hash>  <name>" 或 "<hash> *<name>"）。
+fn parse_sums(text: &str, asset: &str) -> Option<String> {
+    for line in text.lines() {
+        let mut it = line.split_whitespace();
+        let hash = it.next()?;
+        let name = it.next()?.trim_start_matches('*');
+        if name == asset && hash.len() == 64 {
+            return Some(hash.to_lowercase());
+        }
+    }
+    None
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+fn fetch_latest_release(opts: &UpgradeOptions) -> anyhow::Result<FetchOutcome> {
+    let proxy = gh_proxy_prefix();
+    let api = format!(
+        "{proxy}https://api.github.com/repos/{}/releases/latest",
+        crate::version_check::REPO
+    );
+    eprintln!("[upgrade] 查询最新版本: {api}");
+    let body = download(&api, 20).with_context(|| {
+        "查询最新 Release 失败（国内网络可设置 XUANARMOR_GH_PROXY=https://gh-proxy.org/ 后重试）"
+    })?;
+    let json: serde_json::Value =
+        serde_json::from_slice(&body).context("解析 Release 响应失败")?;
+    let tag = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if tag.is_empty() {
+        bail!("Release 响应缺少 tag_name，无法判断版本");
+    }
+    let latest = tag.trim_start_matches('v').to_string();
+    if !crate::version_check::version_gt(&latest, current_running_version()) {
+        return Ok(FetchOutcome::UpToDate(latest));
+    }
+
+    let empty = Vec::new();
+    let assets = json.get("assets").and_then(|v| v.as_array()).unwrap_or(&empty);
+    let (asset_name, asset_url) =
+        pick_asset(assets).ok_or_else(|| anyhow!("Release v{latest} 中没有找到 xuanarmor 二进制资产"))?;
+
+    let dir = opts.backup_root.join("download");
+    fs::create_dir_all(&dir).with_context(|| format!("无法创建下载目录 {}", dir.display()))?;
+    let dest = dir.join(format!("xuanarmor-{latest}"));
+
+    eprintln!("[upgrade] 下载 {asset_name}（v{latest}）…");
+    let bytes = download(&asset_url, 300)?;
+
+    let sums_url = assets.iter().find_map(|a| {
+        if a.get("name").and_then(|v| v.as_str()) == Some("SHA256SUMS") {
+            a.get("browser_download_url").and_then(|v| v.as_str())
+        } else {
+            None
+        }
+    });
+    match sums_url {
+        Some(url) => {
+            let text = String::from_utf8_lossy(&download(url, 30)?).to_string();
+            match parse_sums(&text, &asset_name) {
+                Some(want) => {
+                    let got = sha256_hex(&bytes);
+                    if got != want {
+                        bail!("校验失败：{asset_name} 的 sha256 不匹配（期望 {want}，实际 {got}）");
+                    }
+                    info!("下载校验通过: {asset_name} sha256={got}");
+                }
+                None => warn!("SHA256SUMS 中没有 {asset_name} 的条目，跳过校验"),
+            }
+        }
+        None => warn!("Release 未提供 SHA256SUMS，跳过二进制校验"),
+    }
+
+    fs::write(&dest, &bytes).with_context(|| format!("写入 {} 失败", dest.display()))?;
+    fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
+    Ok(FetchOutcome::Downloaded(dest, latest))
+}
 
 fn run_version(bin: &Path) -> anyhow::Result<String> {
     let out = Command::new(bin)
@@ -379,4 +548,59 @@ fn start_service(opts: &UpgradeOptions) -> anyhow::Result<()> {
     info!("新进程 PID {}", child.id());
     eprintln!("[upgrade] 新进程 PID {}", child.id());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "name": name,
+            "browser_download_url": format!("https://example.invalid/{name}")
+        })
+    }
+
+    #[test]
+    fn test_pick_asset_prefers_musl() {
+        let assets = vec![
+            asset("xuanarmor-hub-x86_64-unknown-linux-gnu"),
+            asset("xuanarmor.bpf.o"),
+            asset("xuanarmor-x86_64-unknown-linux-gnu"),
+            asset("xuanarmor-x86_64-unknown-linux-musl"),
+        ];
+        let (name, url) = pick_asset(&assets).expect("应当选中 musl 资产");
+        assert_eq!(name, "xuanarmor-x86_64-unknown-linux-musl");
+        assert!(url.ends_with("/xuanarmor-x86_64-unknown-linux-musl"));
+    }
+
+    #[test]
+    fn test_pick_asset_skips_hub_and_object() {
+        let assets = vec![
+            asset("xuanarmor-hub-x86_64-unknown-linux-gnu"),
+            asset("xuanarmor.bpf.o"),
+        ];
+        assert!(pick_asset(&assets).is_none());
+    }
+
+    #[test]
+    fn test_parse_sums_matches_star_and_plain() {
+        let hash = "a".repeat(64);
+        let text = format!("{hash}  xuanarmor-x86_64-unknown-linux-musl\n{} *other\n", "b".repeat(64));
+        assert_eq!(
+            parse_sums(&text, "xuanarmor-x86_64-unknown-linux-musl"),
+            Some(hash.clone())
+        );
+        assert_eq!(parse_sums(&text, "other"), Some("b".repeat(64)));
+        assert_eq!(parse_sums(&text, "missing"), None);
+    }
+
+    #[test]
+    fn test_sha256_hex_known_vector() {
+        // SHA-256("abc")
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 }
