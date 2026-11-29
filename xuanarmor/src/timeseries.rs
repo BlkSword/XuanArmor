@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 
 use crate::time::monotonic_secs as monotonic_now_secs;
+use crate::time::wall_secs;
 
 use crate::ip::format_ip_key;
 use crate::state::Stats;
@@ -76,7 +77,7 @@ pub struct MetricPoint {
 /// 桶只存**增量**，API 返回时再累加成累计值，前端沿用"相邻两点相减"的逻辑。
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct RollupBucket {
-    /// 桶起点（单调秒，按 3600 对齐）。
+    /// 桶起点（wall-clock 秒，按 3600 对齐）：跨重启落盘后仍然对得上时间轴。
     pub hour_start: u64,
     pub passed: u64,
     pub dropped: u64,
@@ -265,7 +266,7 @@ impl TimeSeriesWindow {
         pps: u64,
         dps: u64,
     ) {
-        let hour = point.timestamp / 3600 * 3600;
+        let hour = wall_secs() / 3600 * 3600;
         if self.rollups.back().map(|b| b.hour_start) != Some(hour) {
             self.rollups.push_back(RollupBucket {
                 hour_start: hour,
@@ -304,10 +305,42 @@ impl TimeSeriesWindow {
 
     /// 过去 hours 小时的小时桶（升序）。
     pub fn rollup_snapshot(&self, hours: u64) -> Vec<RollupBucket> {
-        let cutoff = monotonic_now_secs().saturating_sub(hours.saturating_mul(3600));
+        let cutoff = wall_secs().saturating_sub(hours.saturating_mul(3600));
         self.rollups
             .iter()
             .filter(|b| b.hour_start >= cutoff)
+            .cloned()
+            .collect()
+    }
+
+    /// 从 redb 恢复小时桶（v0.5.6）。
+    ///
+    /// 覆盖式加载：只在启动时调用一次，之后由 record() 继续累加当前小时。
+    /// 排序、去重并裁到 30 天窗口上限，避免损坏的持久化数据把内存撑爆。
+    pub fn load_rollups(&mut self, buckets: Vec<RollupBucket>) {
+        if buckets.is_empty() {
+            return;
+        }
+        let mut sorted = buckets;
+        sorted.sort_by_key(|b| b.hour_start);
+        // 同一小时的桶只保留一个：持久化里可能残留重复键（手工修复/旧版本写入）。
+        sorted.dedup_by(|a, b| a.hour_start == b.hour_start);
+        self.rollups = sorted.into();
+        while self.rollups.len() > ROLLUP_HOURS {
+            self.rollups.pop_front();
+        }
+    }
+
+    /// 已加载的最后一小时桶起点（0 表示没有）；用于持久化的增量判定。
+    pub fn rollup_last_hour(&self) -> u64 {
+        self.rollups.back().map(|b| b.hour_start).unwrap_or(0)
+    }
+
+    /// 返回起点不早于 from_hour 的桶（含正在累加的当前小时）。
+    pub fn rollups_since(&self, from_hour: u64) -> Vec<RollupBucket> {
+        self.rollups
+            .iter()
+            .filter(|b| b.hour_start >= from_hour)
             .cloned()
             .collect()
     }
@@ -384,6 +417,23 @@ mod tests {
         let stats = make_stats(100, 10, 90);
         window.record(&stats);
         assert_eq!(window.snapshot(0).len(), 1);
+    }
+
+    #[test]
+    fn test_load_rollups_dedups_and_sorts() {
+        let mut window = TimeSeriesWindow::new(4, 10);
+        let hour = crate::time::wall_secs() / 3600 * 3600;
+        let mk = |h: u64| RollupBucket {
+            hour_start: h,
+            ..Default::default()
+        };
+        window.load_rollups(vec![mk(hour), mk(hour - 3600), mk(hour)]);
+        let got = window.rollup_snapshot(24);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].hour_start, hour - 3600);
+        assert_eq!(window.rollup_last_hour(), hour);
+        // 只取 last_hour 及之后的桶：当前小时会被反复重写
+        assert_eq!(window.rollups_since(hour).len(), 1);
     }
 
     #[test]

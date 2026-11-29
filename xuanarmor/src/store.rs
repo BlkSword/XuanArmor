@@ -1,5 +1,5 @@
 use crate::config::BlockOrigin;
-use crate::timeseries::MetricPoint;
+use crate::timeseries::{MetricPoint, RollupBucket};
 use anyhow::Context;
 use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,9 @@ const L7_PATTERNS: TableDefinition<u32, &[u8]> = TableDefinition::new("l7_patter
 const PROTECTION_PROJECTS: TableDefinition<u32, &[u8]> =
     TableDefinition::new("protection_projects");
 const TIMESERIES: TableDefinition<u64, &[u8]> = TableDefinition::new("timeseries");
+/// 小时 rollup（v0.5.6）：key 是 wall-clock 小时起点，value 是 RollupBucket 的 JSON。
+/// 与 TIMESERIES 分表，生命周期不同（10s 点按天清理，小时桶保留 30 天）。
+const ROLLUPS: TableDefinition<u64, &[u8]> = TableDefinition::new("rollups");
 
 #[derive(Clone)]
 pub struct RuleStore {
@@ -500,6 +503,83 @@ impl RuleStore {
                             let ts = k.value();
                             if ts < before {
                                 Some(ts)
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                    .collect();
+                let count = keys.len();
+                for k in keys {
+                    table.remove(&k)?;
+                }
+                count
+            };
+            tx.commit()?;
+            Ok(count)
+        })
+        .await
+        .context("store task panicked")?
+    }
+
+    pub async fn load_rollups(&self, since: u64) -> anyhow::Result<Vec<RollupBucket>> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let tx = db.begin_read()?;
+            let table = match tx.open_table(ROLLUPS) {
+                Ok(t) => t,
+                Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+                Err(e) => return Err(e.into()),
+            };
+            let mut out: Vec<RollupBucket> = Vec::new();
+            for item in table.iter()? {
+                let (k, v) = item?;
+                if k.value() >= since {
+                    out.push(serde_json::from_slice(v.value())?);
+                }
+            }
+            out.sort_by_key(|b| b.hour_start);
+            Ok(out)
+        })
+        .await
+        .context("store task panicked")?
+    }
+
+    pub async fn save_rollups(&self, buckets: &[RollupBucket]) -> anyhow::Result<()> {
+        if buckets.is_empty() {
+            return Ok(());
+        }
+        let db = self.db.clone();
+        let buckets = buckets.to_vec();
+        tokio::task::spawn_blocking(move || {
+            let tx = db.begin_write()?;
+            {
+                let mut table = tx.open_table(ROLLUPS)?;
+                for b in &buckets {
+                    let value = serde_json::to_vec(b)?;
+                    table.insert(&b.hour_start, value.as_slice())?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .context("store task panicked")?
+    }
+
+    pub async fn prune_rollups(&self, before: u64) -> anyhow::Result<usize> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let tx = db.begin_write()?;
+            let count = {
+                let mut table = tx.open_table(ROLLUPS)?;
+                let keys: Vec<u64> = table
+                    .iter()?
+                    .filter_map(|r| {
+                        r.ok().and_then(|(k, _)| {
+                            let hour = k.value();
+                            if hour < before {
+                                Some(hour)
                             } else {
                                 None
                             }

@@ -536,10 +536,33 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
         }
         Err(e) => warn!("failed to load persisted timeseries: {}", e),
     }
+    // 恢复小时 rollup（v0.5.6）：键是 wall-clock 小时，所以重启后仍能接上历史。
+    let wall_now = crate::time::wall_secs();
+    match store
+        .load_rollups(wall_now.saturating_sub(30 * 86400))
+        .await
+    {
+        Ok(buckets) => {
+            let buckets: Vec<crate::timeseries::RollupBucket> = buckets
+                .into_iter()
+                .filter(|b| b.hour_start <= wall_now)
+                .collect();
+            let count = buckets.len();
+            let mut window = state.stats.timeseries.write().await;
+            window.load_rollups(buckets);
+            info!("loaded {} rollup buckets from store", count);
+        }
+        Err(e) => warn!("failed to load persisted rollups: {}", e),
+    }
     // 记录已经落盘的最后一个时间点，后续只增量写入新点，避免每 60s 全量重写 redb。
     let last_persisted_ts = Arc::new(AtomicU64::new({
         let guard = state.stats.timeseries.read().await;
         guard.last_timestamp()
+    }));
+    // 小时桶只需要重写「已落盘的最后小时」及更新的桶（当前小时每分钟在变）。
+    let last_rollup_hour = Arc::new(AtomicU64::new({
+        let guard = state.stats.timeseries.read().await;
+        guard.rollup_last_hour()
     }));
 
     let notifier = notify::NotifyState::load(&config.store_path);
@@ -872,6 +895,7 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
         let store = store.clone();
         let retention_days = config.timeseries_retention_days;
         let last_persisted_ts = last_persisted_ts.clone();
+        let last_rollup_hour = last_rollup_hour.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(60));
             loop {
@@ -889,6 +913,21 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
                         last_persisted_ts.store(last.timestamp, Ordering::Relaxed);
                     }
                 }
+                // 小时 rollup：只写已落盘的最后小时及其之后（当前小时会被反复重写）
+                let from_hour = last_rollup_hour.load(Ordering::Relaxed);
+                let rollups = {
+                    let ts = stats.timeseries.clone();
+                    let guard = ts.read().await;
+                    guard.rollups_since(from_hour)
+                };
+                if let Some(last) = rollups.last() {
+                    if let Err(e) = store.save_rollups(&rollups).await {
+                        warn!("failed to persist rollups: {}", e);
+                    } else {
+                        last_rollup_hour.store(last.hour_start, Ordering::Relaxed);
+                    }
+                }
+
                 let now = crate::time::monotonic_secs();
                 let before = now.saturating_sub(retention_days.saturating_mul(86400));
                 match store.prune_timeseries(before).await {
@@ -897,6 +936,15 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
                     }
                     Ok(_) => {}
                     Err(e) => warn!("failed to prune timeseries: {}", e),
+                }
+                // rollup 用 wall-clock 键，按 30 天清理
+                let wall_before = crate::time::wall_secs().saturating_sub(30 * 86400);
+                match store.prune_rollups(wall_before).await {
+                    Ok(pruned) if pruned > 0 => {
+                        info!("pruned {} old rollup buckets", pruned);
+                    }
+                    Ok(_) => {}
+                    Err(e) => warn!("failed to prune rollups: {}", e),
                 }
             }
         })
