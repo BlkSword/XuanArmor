@@ -969,10 +969,12 @@ fn log_packet_sample(pc: &PacketCtx, action: u32) {
     // 特征字段：TTL 与 TCP 标志位。所有解析都放在 RingBuf.reserve 之前，
     // 以免 verifier 认为 reserve 引用在提前返回路径上未 submit/discard。
     let ttl = match pc.src.family() {
-        Some(xuanarmor_common::IpFamily::Ipv4) => match unsafe { parser::ptr_at::<IpHdr>(pc.ctx, ETH_HDR_LEN) } {
-            Some(ip) => unsafe { (*ip).ttl },
-            None => 0,
-        },
+        Some(xuanarmor_common::IpFamily::Ipv4) => {
+            match unsafe { parser::ptr_at::<IpHdr>(pc.ctx, ETH_HDR_LEN) } {
+                Some(ip) => unsafe { (*ip).ttl },
+                None => 0,
+            }
+        }
         _ => 0,
     };
     let tcp_flags = if pc.protocol == parser::IPPROTO_TCP {

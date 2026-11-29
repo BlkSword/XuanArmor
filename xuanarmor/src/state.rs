@@ -71,7 +71,7 @@ impl Default for Stats {
             total_packets: AtomicU64::new(0),
             total_dropped: AtomicU64::new(0),
             total_passed: AtomicU64::new(0),
-        xdp_tx_challenged: AtomicU64::new(0),
+            xdp_tx_challenged: AtomicU64::new(0),
             blacklist_blocked: AtomicU64::new(0),
             rate_limited: AtomicU64::new(0),
             syn_flood_blocked: AtomicU64::new(0),
