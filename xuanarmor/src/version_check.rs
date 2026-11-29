@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
-const REPO: &str = "BlkSword/XuanArmor";
+pub(crate) const REPO: &str = "BlkSword/XuanArmor";
 const CHECK_INTERVAL_S: u64 = 6 * 3600;
 
 #[derive(Clone, Debug)]
@@ -114,7 +114,7 @@ impl VersionCheck {
 }
 
 /// 简化 semver 比较：按 `.` 分段比较数字，`a > b` 返回 true。
-fn version_gt(a: &str, b: &str) -> bool {
+pub(crate) fn version_gt(a: &str, b: &str) -> bool {
     let parse = |s: &str| -> Vec<u64> {
         s.split('.')
             .map(|p| p.parse::<u64>().unwrap_or(0))

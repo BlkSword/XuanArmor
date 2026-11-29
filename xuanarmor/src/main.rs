@@ -143,9 +143,9 @@ enum Commands {
         #[arg(long)]
         token: Option<String>,
     },
-    /// 平滑升级到新二进制：数据面不中断，失败自动回滚
+    /// 平滑升级：省略 --binary 时自动查询并下载最新 Release；数据面不中断，失败自动回滚
     Upgrade {
-        /// 新二进制路径
+        /// 新二进制路径；省略则从 GitHub 下载最新 Release（可用 XUANARMOR_GH_PROXY 加速）
         #[arg(long)]
         binary: Option<String>,
         /// 配置文件路径
