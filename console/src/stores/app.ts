@@ -6,6 +6,15 @@ export const demoMode = () => clientDemoMode()
 
 export const polls = ref(0)
 
+/**
+ * 链路状态（v0.5.6）：连续拉取失败时置为 true，顶部会显示「连接中断」而不是让页面停在
+ * 上一次的 0 值上——攻击/链路抖动时用户至少知道"数据没更新"，而不是以为"没数据"。
+ */
+export const linkDown = ref(false)
+/** 最后一次成功拉取的时间（ms），用于展示"Ns 前"。 */
+export const lastOkAt = ref(0)
+let consecutiveFailures = 0
+
 /** 全局时间范围：所有趋势图共用，切换后立即重新拉取对应窗口的数据。 */
 export type RangeKey = '15m' | '1h' | '6h' | '24h'
 export const RANGE_SECONDS: Record<RangeKey, number> = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400 }
@@ -121,8 +130,13 @@ export async function refresh(force = false) {
     live.value = api.isLive()
     danger.value = stats.danger_level
     polls.value++
+    consecutiveFailures = 0
+    linkDown.value = false
+    lastOkAt.value = Date.now()
   } catch (e) {
-    // keep last known values; surface only when the user forced a refresh
+    // 保留上一次的数据，同时显式标记链路异常（连续 2 次失败才算断，避免偶发抖动闪烁）
+    consecutiveFailures++
+    if (consecutiveFailures >= 2) linkDown.value = true
     if (force) toast('刷新失败', String(e), 'danger')
   } finally {
     store.loading = false

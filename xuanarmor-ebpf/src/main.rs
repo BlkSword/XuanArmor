@@ -71,10 +71,21 @@ pub fn xuanarmor(ctx: XdpContext) -> u32 {
     try_xuanarmor(&ctx)
 }
 
+/// 未进入策略流水线就放行的包（非 IP、解析失败、运行时配置缺失）也要计入 total_passed，
+/// 否则 total_packets 与 passed+dropped+tx 的等式不成立。
+#[inline]
+fn pass_uncounted() -> u32 {
+    unsafe { with_stats(|s| s.total_passed += 1) };
+    xdp_action::XDP_PASS
+}
+
 fn try_xuanarmor(ctx: &XdpContext) -> u32 {
+    // 计数放在最前面：任何一条返回路径都应该被 total_packets 覆盖。
+    unsafe { with_stats(|s| s.total_packets += 1) };
+
     let eth: *const EthHdr = match unsafe { ptr_at(ctx, 0) } {
         Some(p) => p,
-        None => return xdp_action::XDP_PASS,
+        None => return pass_uncounted(),
     };
 
     let mut src_key = IpKey::default();
@@ -112,7 +123,7 @@ fn try_xuanarmor(ctx: &XdpContext) -> u32 {
                 &mut pc.dport,
                 &mut pc.fragment,
             ) {
-                return xdp_action::XDP_PASS;
+                return pass_uncounted();
             }
         }
         p if p == parser::ETH_P_IPV6 => {
@@ -124,19 +135,17 @@ fn try_xuanarmor(ctx: &XdpContext) -> u32 {
                 &mut pc.sport,
                 &mut pc.dport,
             ) {
-                return xdp_action::XDP_PASS;
+                return pass_uncounted();
             }
         }
-        _ => return xdp_action::XDP_PASS,
+        _ => return pass_uncounted(),
     }
 
     pc.now_ns = unsafe { bpf_ktime_get_ns() };
 
-    unsafe { with_stats(|s| s.total_packets += 1) };
-
     let runtime = match CONFIG.get(0) {
         Some(c) => c,
-        None => return xdp_action::XDP_PASS,
+        None => return pass_uncounted(),
     };
     pc.tcp_reset_on_drop = runtime.tcp_reset_on_drop;
     pc.trust_add_divisor = runtime.trust_add_divisor.max(1);
@@ -616,7 +625,11 @@ fn check_tcp_drop(pc: &mut PacketCtx, syn_proxy_enabled: u8, port_rate_enabled: 
                     //（如带 timestamps/SACK 的 40 字节 TCP 头）或回包失败。
                     // 两者都是"该 SYN 被拦下"，统一计入 syn_flood_blocked。
                     s.syn_flood_blocked += 1;
-                    if action != xdp_action::XDP_TX {
+                    if action == xdp_action::XDP_TX {
+                        // 挑战应答走 XDP_TX：既不 PASS 也不 DROP，必须单独计数，
+                        // 否则 total = passed + dropped + tx 这条恒等式会被打破。
+                        s.xdp_tx_challenged += 1;
+                    } else {
                         s.total_dropped += 1;
                         inc_protocol_dropped(s, parser::IPPROTO_TCP);
                     }
@@ -919,7 +932,10 @@ fn read_ports(
 
 /// 按采样率将被丢弃/放行的包元数据写入 PACKET_SAMPLES Ring Buffer。
 /// 仅由主流程的提前返回路径调用（当前仅 DROP 与防护项目 PASS）；action 标记 0=drop / 1=pass。
-/// payload_sample 复制的是 L7 载荷前 64 字节；载荷不足 64B 时 payload_bytes=0。
+///
+/// v0.5.6：packet_sample 采样**从以太网头开始**的前 64 字节（不再只采 L7 载荷），
+/// 因此 SYN/ACK 这类无载荷的包也能看到 IP/TCP 头；同时附带 ttl / tcp_flags / ip_hdr_len，
+/// 供控制台展示"特征"而不是只有五元组。
 #[inline(never)]
 fn log_packet_sample(pc: &PacketCtx, action: u32) {
     if pc.packet_log_enabled == 0 || pc.packet_log_sample_rate == 0 {
@@ -937,25 +953,36 @@ fn log_packet_sample(pc: &PacketCtx, action: u32) {
         0
     };
 
-    // 真正的 L7 载荷起始偏移：以太网 + IP + 传输层头。
-    // 旧实现从帧首复制，采到的是 Ethernet/IP/TCP 头，而不是应用层载荷。
-    // 注意：所有可能 return 的包解析都必须放在 RingBuf.reserve 之前，
-    // 否则 verifier 会判定 reserve 引用在提前返回路径上未 submit/discard。
-    let l4_hdr_len = match pc.protocol {
-        parser::IPPROTO_TCP => {
-            match unsafe { parser::ptr_at::<TcpHdr>(pc.ctx, ETH_HDR_LEN + pc.ip_hdr_len) } {
-                Some(t) => (unsafe { (*t).doff() } as usize) * 4,
-                None => return,
-            }
-        }
-        parser::IPPROTO_UDP | parser::IPPROTO_ICMP | parser::IPPROTO_ICMPV6 => 8,
+    // 采样长度：整帧前 64 字节。verifier 只接受**常量上界**的复制循环（动态上界会让
+    // ringbuf 目标偏移变成不可证明的标量），因此按 64/48/32 三档常量长度分支：
+    // 54 字节的 SYN 帧落在 48 档，仍能覆盖 Ethernet+IP+TCP 头（flags 在偏移 47）。
+    let copy_len: u8 = if data + 64 <= data_end {
+        64
+    } else if data + 48 <= data_end {
+        48
+    } else if data + 32 <= data_end {
+        32
+    } else {
+        0
+    };
+
+    // 特征字段：TTL 与 TCP 标志位。所有解析都放在 RingBuf.reserve 之前，
+    // 以免 verifier 认为 reserve 引用在提前返回路径上未 submit/discard。
+    let ttl = match pc.src.family() {
+        Some(xuanarmor_common::IpFamily::Ipv4) => match unsafe { parser::ptr_at::<IpHdr>(pc.ctx, ETH_HDR_LEN) } {
+            Some(ip) => unsafe { (*ip).ttl },
+            None => 0,
+        },
         _ => 0,
     };
-    let payload_off = ETH_HDR_LEN + pc.ip_hdr_len + l4_hdr_len;
-    // eBPF verifier 可见的边界证明：只有 64B 完整载荷可读时才复制，
-    // 否则 payload_bytes=0（宁可不采样，也不返回伪造/清零的假载荷）。
-    let has_full_payload = data + payload_off + 64 <= data_end;
-    let copy_len: u8 = if has_full_payload { 64 } else { 0 };
+    let tcp_flags = if pc.protocol == parser::IPPROTO_TCP {
+        match unsafe { parser::ptr_at::<TcpHdr>(pc.ctx, ETH_HDR_LEN + pc.ip_hdr_len) } {
+            Some(t) => unsafe { (*t).flags() },
+            None => 0,
+        }
+    } else {
+        0
+    };
 
     let mut entry = match PACKET_SAMPLES.reserve::<PacketSample>(0) {
         Some(e) => e,
@@ -969,7 +996,7 @@ fn log_packet_sample(pc: &PacketCtx, action: u32) {
         // 该模式在部分内核的 verifier 上被拒绝（pointer arithmetic with <<=）。
         let mut i: u64 = 0;
         while i < 64 {
-            (*event).payload_sample[i as usize] = 0;
+            (*event).packet_sample[i as usize] = 0;
             i += 1;
         }
 
@@ -1003,15 +1030,31 @@ fn log_packet_sample(pc: &PacketCtx, action: u32) {
         (*event).action = if action == xdp_action::XDP_PASS { 1 } else { 0 };
         (*event).rule_id = pc.rule_id;
         (*event).packet_len = packet_len;
-        (*event).payload_bytes = copy_len;
-        (*event).padding = [0; 4];
+        (*event).sample_bytes = copy_len;
+        (*event).ttl = ttl;
+        (*event).tcp_flags = tcp_flags;
+        (*event).ip_hdr_len = pc.ip_hdr_len as u8;
+        (*event).padding = 0;
+        (*event).tail_padding = [0; 8];
 
-        // has_full_payload 已提供 verifier 边界证明，此处按固定 64B 复制。
+        // 每个分支都是常量长度：源地址上界已在上面的 if 链里证明，目标偏移也就恒可证。
+        let src = data as *const u8;
         if copy_len == 64 {
-            let src_ptr = (data + payload_off) as *const u8;
             let mut j: u64 = 0;
             while j < 64 {
-                (*event).payload_sample[j as usize] = *src_ptr.add(j as usize);
+                (*event).packet_sample[j as usize] = *src.add(j as usize);
+                j += 1;
+            }
+        } else if copy_len == 48 {
+            let mut j: u64 = 0;
+            while j < 48 {
+                (*event).packet_sample[j as usize] = *src.add(j as usize);
+                j += 1;
+            }
+        } else if copy_len == 32 {
+            let mut j: u64 = 0;
+            while j < 32 {
+                (*event).packet_sample[j as usize] = *src.add(j as usize);
                 j += 1;
             }
         }

@@ -18,6 +18,10 @@ const initialMode = params.get('mock') === '1'
 export const state = {
   mode: initialMode as 'auto' | 'mock' | 'live',
   live: false,
+  /** 粘性标记：只要成功连通过一次就置 true，之后失败一律按"链路中断"处理。
+   *  不能用 state.live 判断——它是易变的（authCheck 失败也会置 false），
+   *  会导致同时发出的 stats/series 请求里只有一个抛错，页面被刷成空数据。 */
+  connectedOnce: false,
   // 浏览器侧认证完全依赖后端下发的 HttpOnly Cookie，内存中不保存任何明文令牌：
   // 一旦请求带上 Authorization: Bearer，后端会优先采信 header（auth.rs），
   // HttpOnly Cookie 的防护就被前端自己绕过了（审阅问题 P0-3 / FE-2）。
@@ -76,6 +80,15 @@ function protoName(v: number | string | undefined): string {
   if (typeof v === 'string') return v.toUpperCase()
   return PROTO_NAMES[v ?? 0] ?? 'OTHER'
 }
+/** TCP 标志位（bit0=FIN … bit5=URG）→ 可读串；v0.5.6 起后端直接给出原值。 */
+function tcpFlagsName(v: number): string | undefined {
+  if (!v) return undefined
+  const names = ['FIN', 'SYN', 'RST', 'PSH', 'ACK', 'URG', 'ECE', 'CWR']
+  const out: string[] = []
+  for (let i = 0; i < names.length; i++) if (v & (1 << i)) out.push(names[i])
+  return out.join(',') || undefined
+}
+
 function actionName(v: number | string | undefined): string {
   if (typeof v === 'string') return v
   return v === 1 ? 'DROP' : v === 2 ? 'PASS' : v === 3 ? 'TX' : 'DROP'
@@ -175,7 +188,8 @@ function normalizePackets(raw: unknown): PacketSample[] {
   const list = Array.isArray(raw) ? raw : (asList(source.entries).length ? asList(source.entries) : asList(source.packets))
   return list.map((item, i) => {
     const e = asRaw(item)
-    const payload = typeof e.payload_hex === 'string' ? e.payload_hex.slice(0, 48) : undefined
+    const hex = typeof e.packet_hex === 'string' ? e.packet_hex : ''
+    const ascii = typeof e.ascii_preview === 'string' ? e.ascii_preview : ''
     return {
       id: str(e.id) || `pkt-${num(e.timestamp_ns)}-${i}`,
       timestamp_ns: num(e.timestamp_ns, Date.now() * 1e6),
@@ -186,8 +200,13 @@ function normalizePackets(raw: unknown): PacketSample[] {
       protocol: protoName(typeof e.protocol === 'number' || typeof e.protocol === 'string' ? e.protocol : undefined),
       action: actionName(typeof e.action === 'number' || typeof e.action === 'string' ? e.action : undefined),
       length: num(e.packet_len ?? e.length),
-      tcp_flags: e.tcp_flags ? str(e.tcp_flags) : undefined,
-      payload_preview: payload,
+      tcp_flags: tcpFlagsName(num(e.tcp_flags)),
+      packet_hex: hex || undefined,
+      ascii_preview: ascii || undefined,
+      ttl: num(e.ttl) || undefined,
+      ip_hdr_len: num(e.ip_hdr_len) || undefined,
+      rule: str(e.rule) || undefined,
+      sample_bytes: num(e.sample_bytes) || undefined,
     }
   })
 }
@@ -287,9 +306,13 @@ async function fetchOrNull<T>(path: string): Promise<T | null> {
   try {
     const value = await raw<T>(path)
     state.live = true
+    state.connectedOnce = true
     return value
   } catch (err) {
-    if (state.mode === 'live') throw err
+    // 已经连通过后端（state.live=true）之后的失败必须抛出去：
+    // 否则页面会把"链路断了"显示成"全 0 的空数据"，用户无从判断是没流量还是没连上。
+    // 首次加载仍允许静默回退（auto 模式用于 file:// 演示）。
+    if (state.mode === 'live' || state.connectedOnce) throw err
     state.live = false
     return null
   }
@@ -362,7 +385,7 @@ function mockPage<T>(list: T[], offset: number, limit: number): PageResult<T> {
 }
 
 export const api = {
-  isLive: () => state.live,
+  isLive: () => state.connectedOnce,
 
   async authCheck(): Promise<Role | null> {
     if (state.mode === 'mock') return 'admin'

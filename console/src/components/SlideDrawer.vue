@@ -15,6 +15,51 @@ const kind = computed(() => drawer.kind)
 const p = computed(() => drawer.payload || {})
 const ip = computed(() => String(p.value.ip || p.value.src_ip || ''))
 
+/** 数据包字段是 unknown，模板里不能直接做算术，统一在这里收敛类型。 */
+const pktNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+const pkt = computed(() => {
+  const raw = p.value as Record<string, unknown>
+  const ipHdrLen = pktNum(raw.ip_hdr_len)
+  const proto = String(raw.protocol || '')
+  return {
+    ttl: pktNum(raw.ttl),
+    ipHdrLen,
+    sampleBytes: pktNum(raw.sample_bytes),
+    payloadOff: ipHdrLen ? 14 + ipHdrLen + (proto === 'TCP' ? 20 : 8) : 0,
+  }
+})
+
+/** 原始字节按 16 字节一行排版：offset | hex | ASCII，便于肉眼比对 IP/TCP 头。 */
+const pktRows = computed(() => {
+  const hex = String(p.value.packet_hex || '')
+  const rows: { off: string; hex: string; ascii: string }[] = []
+  // 抽屉只有 420px 宽：一行 8 字节，避免 hex 被裁掉。
+  for (let i = 0; i < hex.length; i += 16) {
+    const chunk = hex.slice(i, i + 16)
+    const bytes = chunk.match(/../g) || []
+    const ascii = bytes
+      .map((b) => {
+        const v = parseInt(b, 16)
+        return v >= 0x20 && v < 0x7f ? String.fromCharCode(v) : '.'
+      })
+      .join('')
+    const hexLine = bytes.join(' ')
+    rows.push({ off: (i / 2).toString(16).padStart(4, '0'), hex: hexLine, ascii })
+  }
+  return rows
+})
+
+async function copyPacketHex() {
+  const hex = String(p.value.packet_hex || '')
+  if (!hex) return
+  try {
+    await navigator.clipboard.writeText(hex)
+    toast('已复制原始字节', hex.length / 2 + ' 字节', 'ok')
+  } catch {
+    toast('复制失败', '浏览器拒绝了剪贴板访问', 'warn')
+  }
+}
+
 watch(
   () => [drawer.open, kind.value, ip.value].join('|'),
   async () => {
@@ -131,7 +176,44 @@ async function unblock() {
       </div>
     </template>
 
-    <template v-else-if="kind === 'event' || kind === 'packet'">
+    <template v-else-if="kind === 'packet'">
+      <div class="detail-grid">
+        <div class="detail-cell"><div class="dc-label">时间</div><div class="dc-value mono">{{ fmtDateTime(pktNum(p.timestamp_ns)) }}</div></div>
+        <div class="detail-cell"><div class="dc-label">动作 / 规则</div><div class="dc-value">{{ p.action }}<span class="muted"> · </span>{{ p.rule || '—' }}</div></div>
+        <div class="detail-cell"><div class="dc-label">源</div><div class="dc-value mono">{{ p.src_ip }}:{{ p.src_port }}</div></div>
+        <div class="detail-cell"><div class="dc-label">目的</div><div class="dc-value mono">{{ p.dst_ip }}:{{ p.dst_port }}</div></div>
+        <div class="detail-cell"><div class="dc-label">协议 / 包长</div><div class="dc-value">{{ p.protocol }} · {{ p.length }} B</div></div>
+        <div class="detail-cell"><div class="dc-label">采样字节</div><div class="dc-value mono">{{ pkt.sampleBytes }} B</div></div>
+      </div>
+
+      <div class="drawer-section" style="margin-top: 16px">
+        <h4>特征</h4>
+        <div class="detail-grid">
+          <div class="detail-cell"><div class="dc-label">TCP 标志</div><div class="dc-value mono">{{ p.tcp_flags || '—' }}</div></div>
+          <div class="detail-cell"><div class="dc-label">TTL / Hop limit</div><div class="dc-value mono">{{ pkt.ttl || '—' }}</div></div>
+          <div class="detail-cell"><div class="dc-label">IP 头长</div><div class="dc-value mono">{{ pkt.ipHdrLen ? pkt.ipHdrLen + ' B' : '—' }}</div></div>
+          <div class="detail-cell"><div class="dc-label">载荷偏移</div><div class="dc-value mono">{{ pkt.payloadOff ? pkt.payloadOff + ' B（估算）' : '—' }}</div></div>
+        </div>
+        <div class="muted" style="font-size: 11px; margin-top: 6px; line-height: 1.6">
+          ASCII：<span class="mono" style="word-break: break-all">{{ p.ascii_preview || '（无）' }}</span>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <h4 style="display: flex; align-items: center; gap: 8px">
+          原始字节
+          <button class="btn btn-sm" style="margin-left: auto" @click="copyPacketHex">复制 hex</button>
+        </h4>
+        <div v-if="pktRows.length" class="code-block" style="max-height: 260px; font-size: 10.5px; line-height: 1.5">
+          <div v-for="row in pktRows" :key="row.off" style="white-space: pre">
+            <span class="muted">{{ row.off }}</span> <span>{{ row.hex }}</span> <span class="muted">{{ row.ascii }}</span>
+          </div>
+        </div>
+        <div v-else class="muted" style="font-size: 11.5px">该采样没有原始字节（采样率过滤或包被截断）。</div>
+      </div>
+    </template>
+
+    <template v-else-if="kind === 'event'">
       <div class="detail-grid">
         <div class="detail-cell"><div class="dc-label">源地址</div><div class="dc-value mono">{{ p.src_ip }}{{ p.src_port != null ? ':' + p.src_port : '' }}</div></div>
         <div class="detail-cell"><div class="dc-label">目的地址</div><div class="dc-value mono">{{ p.dst_ip || '—' }}{{ p.dst_port != null ? ':' + p.dst_port : '' }}</div></div>

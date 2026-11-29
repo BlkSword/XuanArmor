@@ -24,6 +24,8 @@ export interface Stats {
   tcp_rst_sent: number
   tcp_rst_fail: number
   tcp_rst_attempt: number
+  /** XDP_TX 挑战应答数量（v0.5.6）：total = passed + dropped + 此值 */
+  xdp_tx_challenged?: number
   tcp_dropped: number
   udp_dropped: number
   icmp_dropped: number
@@ -67,7 +69,14 @@ export interface PacketSample {
   action: string
   length: number
   tcp_flags?: string
-  payload_preview?: string
+  /** 原始字节 hex（从以太网头开始，v0.5.6） */
+  packet_hex?: string
+  /** 可打印 ASCII 预览 */
+  ascii_preview?: string
+  ttl?: number
+  ip_hdr_len?: number
+  rule?: string
+  sample_bytes?: number
 }
 
 export interface AuditEntry {

@@ -102,7 +102,7 @@ function nextPage() {
       <div class="table-wrap">
         <table class="dt">
           <thead>
-            <tr><th>时间</th><th>源地址</th><th>目的地址</th><th>协议</th><th>TCP 标志</th><th>载荷预览</th><th>动作</th><th class="col-num">包长</th><th class="col-actions">操作</th></tr>
+            <tr><th>时间</th><th>源地址</th><th>目的地址</th><th>协议</th><th>TCP 标志</th><th>原始字节（ASCII）</th><th>动作</th><th class="col-num">包长</th><th class="col-actions">操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="r in rows" :key="r.id">
@@ -113,7 +113,9 @@ function nextPage() {
               <td class="mono">{{ r.dst_ip }}:{{ r.dst_port }}</td>
               <td class="muted">{{ r.protocol }}</td>
               <td class="mono muted">{{ r.tcp_flags || '—' }}</td>
-              <td class="mono muted" style="max-width: 280px; overflow: hidden; text-overflow: ellipsis">{{ r.payload_preview || '—' }}</td>
+              <td class="mono muted" style="max-width: 300px; overflow: hidden; text-overflow: ellipsis" :title="r.ascii_preview || r.packet_hex || ''">
+                {{ r.ascii_preview || (r.packet_hex ? r.packet_hex.slice(0, 48) : '—') }}
+              </td>
               <td>
                 <span class="state" :class="r.action === 'DROP' ? 'danger' : 'ok'">
                   <span class="dot" :class="r.action === 'DROP' ? 'danger' : 'ok'"></span>{{ r.action }}

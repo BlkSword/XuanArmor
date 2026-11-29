@@ -12,6 +12,8 @@ pub struct Stats {
     pub total_packets: AtomicU64,
     pub total_dropped: AtomicU64,
     pub total_passed: AtomicU64,
+    /// XDP_TX 回包（SYN Cookie 挑战应答），既非 pass 也非 drop
+    pub xdp_tx_challenged: AtomicU64,
     pub blacklist_blocked: AtomicU64,
     pub rate_limited: AtomicU64,
     pub syn_flood_blocked: AtomicU64,
@@ -69,6 +71,7 @@ impl Default for Stats {
             total_packets: AtomicU64::new(0),
             total_dropped: AtomicU64::new(0),
             total_passed: AtomicU64::new(0),
+        xdp_tx_challenged: AtomicU64::new(0),
             blacklist_blocked: AtomicU64::new(0),
             rate_limited: AtomicU64::new(0),
             syn_flood_blocked: AtomicU64::new(0),

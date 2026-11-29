@@ -34,6 +34,8 @@ pub(crate) struct StatsResponse {
     tcp_rst_sent: u64,
     tcp_rst_fail: u64,
     tcp_rst_attempt: u64,
+    /// XDP_TX 挑战应答数量；total_packets = passed + dropped + xdp_tx_challenged
+    xdp_tx_challenged: u64,
     tcp_dropped: u64,
     udp_dropped: u64,
     icmp_dropped: u64,
@@ -110,6 +112,7 @@ pub(crate) async fn snapshot(stats: &Arc<Stats>) -> StatsResponse {
         tcp_rst_sent: stats.tcp_rst_sent.load(Ordering::Relaxed),
         tcp_rst_fail: stats.tcp_rst_fail.load(Ordering::Relaxed),
         tcp_rst_attempt: stats.tcp_rst_attempt.load(Ordering::Relaxed),
+    xdp_tx_challenged: stats.xdp_tx_challenged.load(Ordering::Relaxed),
         tcp_dropped: stats.tcp_dropped.load(Ordering::Relaxed),
         udp_dropped: stats.udp_dropped.load(Ordering::Relaxed),
         icmp_dropped: stats.icmp_dropped.load(Ordering::Relaxed),
