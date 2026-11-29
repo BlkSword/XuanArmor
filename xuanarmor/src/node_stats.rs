@@ -112,7 +112,7 @@ pub(crate) async fn snapshot(stats: &Arc<Stats>) -> StatsResponse {
         tcp_rst_sent: stats.tcp_rst_sent.load(Ordering::Relaxed),
         tcp_rst_fail: stats.tcp_rst_fail.load(Ordering::Relaxed),
         tcp_rst_attempt: stats.tcp_rst_attempt.load(Ordering::Relaxed),
-    xdp_tx_challenged: stats.xdp_tx_challenged.load(Ordering::Relaxed),
+        xdp_tx_challenged: stats.xdp_tx_challenged.load(Ordering::Relaxed),
         tcp_dropped: stats.tcp_dropped.load(Ordering::Relaxed),
         udp_dropped: stats.udp_dropped.load(Ordering::Relaxed),
         icmp_dropped: stats.icmp_dropped.load(Ordering::Relaxed),
