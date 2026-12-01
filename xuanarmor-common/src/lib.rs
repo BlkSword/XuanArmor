@@ -310,8 +310,11 @@ pub struct RuntimeConfig {
     pub fragment_policy: u8,
     /// 限速/Flood 超限后的封禁模式：0=hard（写黑名单），1=soft（仅丢弃当前包，不拉黑，缓解 NAT 连带误封）
     pub rate_limit_soft: u8,
+    /// 端口聚合限速是否跳过临时端口：0=统计全部（旧行为），1=只统计 < 32768 的目的端口。
+    /// 置 1 可避免本机出站连接的回包把 PORT_RATE_MAP 塞满（v0.5.6 修复）。
+    pub port_rate_skip_ephemeral: u8,
     /// 显式尾部填充，保证 repr(C) 无隐式未初始化 padding
-    pub padding: [u8; 3],
+    pub padding: [u8; 2],
 }
 
 /// 采样数据包日志（由 eBPF 通过 Ring Buffer 上报）

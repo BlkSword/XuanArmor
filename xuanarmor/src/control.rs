@@ -111,6 +111,13 @@ pub struct RateLimitParams {
     /// 计数维度（仅全局限速使用）：false=per-IP，true=per-IP+目的端口
     #[serde(default)]
     pub dport_grouping: bool,
+    /// 端口聚合限速是否跳过客户端临时端口（默认 true，见 config::PortRateLimitConfig）
+    #[serde(default = "default_true_flag")]
+    pub ignore_ephemeral: bool,
+}
+
+fn default_true_flag() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -562,6 +569,9 @@ impl ControlState {
             if prl.block_duration_s == 0 {
                 prl.block_duration_s = snapshot.port_rate_limit.block_duration_s;
             }
+            // ignore_ephemeral 是 bool：patch 里缺省反序列化为 true（即"修复行为"），
+            // 因此只传 enabled/threshold 的热更新也会把该开关置为 true，符合默认预期。
+            let _ = &prl.ignore_ephemeral;
         }
         if let Some(rl) = patch.rate_limit.as_mut() {
             if rl.threshold == 0 {
@@ -708,6 +718,7 @@ impl ControlState {
             cfg.packet_log_sample_rate = snapshot.packet_log_sample_rate;
             cfg.project_enabled = u8::from(snapshot.protection_projects_enabled);
             cfg.port_rate_limit_enabled = u8::from(snapshot.port_rate_limit.enabled);
+        cfg.port_rate_skip_ephemeral = u8::from(snapshot.port_rate_limit.ignore_ephemeral);
             cfg.rate_limit_dport_grouping = u8::from(snapshot.rate_limit.dport_grouping);
             cfg.fragment_policy = fragment_policy_to_u8(&snapshot.fragment_policy);
             cfg.rate_limit_soft = u8::from(snapshot.rate_limit_block_mode == "soft");
@@ -1265,6 +1276,8 @@ impl RuntimeConfigSnapshot {
                 decay_den: config.rate_limit.decay_den,
                 block_duration_s: config.rate_limit.block_duration_s,
                 dport_grouping: config.rate_limit.dport_grouping,
+                // 与端口聚合无关：全局限速按源 IP（或 IP+端口）计数，不做临时端口过滤
+                ignore_ephemeral: false,
             },
             port_rate_limit: RateLimitParams {
                 enabled: config.port_rate_limit.enabled,
@@ -1274,6 +1287,7 @@ impl RuntimeConfigSnapshot {
                 decay_den: 0,
                 block_duration_s: 0,
                 dport_grouping: false,
+                ignore_ephemeral: config.port_rate_limit.ignore_ephemeral,
             },
             fragment_policy: config.xdp.fragment_policy.clone(),
             rate_limit_block_mode: config.rate_limit.block_mode.clone(),
@@ -1339,10 +1353,11 @@ fn init_config_map(ebpf: &mut Ebpf, config: &Config) -> anyhow::Result<()> {
         l7_pattern_count: (config.l7_scan.patterns.len() as u8)
             .min(xuanarmor_common::MAX_L7_PATTERNS as u8),
         port_rate_limit_enabled: u8::from(config.port_rate_limit.enabled),
+        port_rate_skip_ephemeral: u8::from(config.port_rate_limit.ignore_ephemeral),
         rate_limit_dport_grouping: u8::from(config.rate_limit.dport_grouping),
         fragment_policy: fragment_policy_to_u8(&config.xdp.fragment_policy),
         rate_limit_soft: u8::from(config.rate_limit.block_mode.eq_ignore_ascii_case("soft")),
-        padding: [0; 3],
+        padding: [0; 2],
     };
     tracing::debug!(
         "init_config_map: tcp_reset_on_drop={} trust={}/{} geoip_default={}",

@@ -5,6 +5,26 @@
 
 use crate::{BlockEntry, BLOCK_PERMANENT};
 
+/// 临时端口下界（Linux `ip_local_port_range` 默认 32768–60999）。
+///
+/// 端口聚合限速把它当作"服务端口"与"客户端临时端口"的分界：目的端口 ≥ 该值的包
+/// 通常是*本机主动出站连接的回包*（DNS/HTTP 回复）。给这些一次性端口建计数条目
+/// 没有任何防护价值，却会把 PORT_RATE_MAP（4096 条）填满（生产实测 97.8%）。
+pub const EPHEMERAL_PORT_MIN: u16 = 32768;
+
+/// 端口聚合限速是否应该为这个目的端口建计数条目。
+///
+/// - `skip_ephemeral = false`：统计全部端口（旧行为）。
+/// - `skip_ephemeral = true`（默认）：只统计 < EPHEMERAL_PORT_MIN 的目的端口。
+///
+/// 分片 / ICMP 的 dport 传 0，始终可计数（它们本来就是按协议聚合）。
+pub fn port_rate_countable(dport: u16, skip_ephemeral: bool) -> bool {
+    if !skip_ephemeral {
+        return true;
+    }
+    dport < EPHEMERAL_PORT_MIN
+}
+
 /// 合并一次黑名单写入，返回要写进 map 的新条目。
 ///
 /// 规则（v0.4.8 起统一由数据面/控制面共用，避免两边逻辑漂移）：
@@ -365,6 +385,19 @@ pub fn conn_track_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_port_rate_countable_skips_ephemeral() {
+        // 默认开启跳过：服务端口计数，客户端临时端口不建条目（修复 PORT_RATE_MAP 被塞满）
+        assert!(port_rate_countable(0, true));
+        assert!(port_rate_countable(80, true));
+        assert!(port_rate_countable(443, true));
+        assert!(port_rate_countable(32767, true));
+        assert!(!port_rate_countable(EPHEMERAL_PORT_MIN, true));
+        assert!(!port_rate_countable(54321, true));
+        // 关闭跳过时退回旧行为：全部计数
+        assert!(port_rate_countable(54321, false));
+    }
 
     #[test]
     fn test_mss_to_idx() {

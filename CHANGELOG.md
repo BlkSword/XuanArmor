@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — PORT_RATE_MAP 噪声修复
+
+### 修复
+
+- **端口聚合限速把客户端临时端口也计入，撑爆 4096 条的表**：`check_port_rate` 对每个 TCP/UDP 包
+  都建 `(proto, dport)` 条目，而本机出站连接的回包目的端口是临时端口（32768–60999）——
+  生产机实测 **4007/4096 = 97.8%**，但 `port_rate_blocked` 只有 58 次，说明表里几乎全是
+  无意义的一次性条目。危害是 LRU 抖动：真正在被攻击的服务端口可能被这些噪声条目挤出，
+  让"防伪造源洪水"的兜底能力被悄悄削弱。
+  - 新增 `[port_rate_limit] ignore_ephemeral = true`（默认开）：目的端口 ≥ 32768 不建条目；
+  - 判定逻辑放进 `xuanarmor-common::pure::port_rate_countable`，用户态可直接单测；
+  - 服务若监听在高位端口，可置 `ignore_ephemeral = false` 恢复旧行为。
+
 ## 0.5.6 (2026-11-29) — 数据面计数守恒与链路中断可见性
 
 ### 修复

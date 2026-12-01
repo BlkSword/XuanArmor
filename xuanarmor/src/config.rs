@@ -718,6 +718,14 @@ pub struct PortRateLimitConfig {
     pub threshold: u64,
     #[serde(default = "default_tick_ms")]
     pub tick_ms: u64,
+    /// 是否跳过客户端临时端口（默认 true）。
+    ///
+    /// 聚合限速按「协议 + 目的端口」建计数条目；本机主动出站连接的回包目的端口是
+    /// 临时端口（32768–60999），给它们建条目没有防护价值，却会把 4096 条的
+    /// PORT_RATE_MAP 填满，进而把真正在被攻击端口的计数挤出 LRU。
+    /// 默认只统计 < 32768 的服务端口；若服务确实监听在高位端口，可置 false 恢复旧行为。
+    #[serde(default = "default_true")]
+    pub ignore_ephemeral: bool,
 }
 
 impl Default for PortRateLimitConfig {
@@ -726,6 +734,7 @@ impl Default for PortRateLimitConfig {
             enabled: true,
             threshold: 2000,
             tick_ms: 100,
+            ignore_ephemeral: true,
         }
     }
 }
