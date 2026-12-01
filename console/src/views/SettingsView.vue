@@ -51,6 +51,31 @@ const portRate = ref<PortRateLimitConfig>({ enabled: true, threshold: 2000, tick
 const fragmentPolicy = ref<FragmentPolicy>('rate_limit')
 const blockMode = ref<RateLimitBlockMode>('hard')
 
+/**
+ * 设置页分段（v0.5.6）：此前把 9 个面板堆在一页，滚动很长且互不相关。
+ * 现在按"改什么"分 5 段，当前段写进 URL（?tab=），刷新/分享保持。
+ */
+export type SettingsTab = 'runtime' | 'access' | 'notify' | 'appearance' | 'about'
+const SETTINGS_TABS: { key: SettingsTab; label: string; hint: string }[] = [
+  { key: 'runtime', label: '运行参数', hint: '限速处置 · 分片策略 · 包日志' },
+  { key: 'access', label: '访问与令牌', hint: '会话凭据 · API Token' },
+  { key: 'notify', label: '告警通知', hint: '阈值 · SMTP · 危险信号' },
+  { key: 'appearance', label: '外观', hint: '主题 · 配色' },
+  { key: 'about', label: '实例信息', hint: '只读信息' },
+]
+function initialTab(): SettingsTab {
+  const q = new URLSearchParams(location.search).get('tab')
+  return SETTINGS_TABS.some((t) => t.key === q) ? (q as SettingsTab) : 'runtime'
+}
+const tab = ref<SettingsTab>(initialTab())
+const tabHint = computed(() => SETTINGS_TABS.find((t) => t.key === tab.value)?.hint || '')
+function setTab(next: SettingsTab) {
+  tab.value = next
+  const url = new URL(location.href)
+  url.searchParams.set('tab', next)
+  history.replaceState(null, '', url.toString())
+}
+
 const fragmentHint = computed(() => {
   switch (fragmentPolicy.value) {
     case 'pass': return '放行非首片分片，仅保留源地址级判断（v0.4.x 兼容行为）'
@@ -250,40 +275,88 @@ async function resetToken() {
   }
 }
 </script>
-
 <template>
   <div class="page">
     <div class="page-head">
       <div class="page-title">系统设置</div>
-      <div class="page-meta">开关类参数热生效</div>
+      <div class="page-meta">{{ tabHint }}</div>
       <div class="page-actions">
-        <button class="btn btn-primary btn-sm" :disabled="saving" @click="save">
+        <button v-if="tab === 'runtime'" class="btn btn-primary btn-sm" :disabled="saving" @click="save">
           {{ saving ? '保存中…' : '保存运行参数' }}
+        </button>
+        <button v-else-if="tab === 'notify'" class="btn btn-primary btn-sm" :disabled="notifyBusy" @click="saveNotify">
+          {{ notifyBusy ? '保存中…' : '保存通知配置' }}
         </button>
       </div>
     </div>
 
-    <div class="grid grid-main-side">
-      <PanelCard title="运行参数" sub="限速处置与分片策略">
-        <div class="panel-note" style="border-top: 0; padding: 0">
-          各防护模块的启用/停用开关已统一放在「防护模块」页面；这里保留分片策略、限速处置模式等运行参数。
+    <div class="tabs">
+      <button
+        v-for="t in SETTINGS_TABS"
+        :key="t.key"
+        class="tab"
+        :class="{ active: tab === t.key }"
+        @click="setTab(t.key)"
+      >{{ t.label }}</button>
+    </div>
+
+    <!-- 运行参数 -->
+    <template v-if="tab === 'runtime'">
+      <PanelCard title="访问控制与分片" sub="运行时热生效">
+        <div class="setting-row">
+          <div class="sr-main">
+            <div class="sr-title">端口聚合限速</div>
+            <div class="sr-desc">按 协议 + 目的端口 聚合统计，防伪造源 IP 绕过单源限速（默认启用）</div>
+          </div>
+          <ToggleSwitch v-model="portRate.enabled" />
+        </div>
+        <div class="grid grid-3" style="margin-top: 12px">
+          <div class="field">
+            <label class="field-label">聚合限速阈值（包/窗口）</label>
+            <input v-model.number="portRate.threshold" class="input mono" type="number" min="1" />
+            <div class="field-hint">窗口 {{ portRate.tick_ms || 100 }}ms，默认 2000 包/窗口</div>
+          </div>
+          <div class="field">
+            <label class="field-label">非首片分片策略</label>
+            <select v-model="fragmentPolicy" class="select">
+              <option value="pass">pass · 放行</option>
+              <option value="rate_limit">rate_limit · 计入聚合限速</option>
+              <option value="drop">drop · 直接丢弃</option>
+            </select>
+            <div class="field-hint">{{ fragmentHint }}</div>
+          </div>
+          <div class="field">
+            <label class="field-label">限速超限处置模式</label>
+            <select v-model="blockMode" class="select">
+              <option value="hard">hard · 拉黑源 IP</option>
+              <option value="soft">soft · 只丢弃不拉黑</option>
+            </select>
+            <div class="field-hint">{{ blockModeHint }}</div>
+          </div>
+        </div>
+        <div class="muted" style="margin-top: 10px; font-size: 11px; line-height: 1.55">
+          soft 适合 NAT 出口：超限只丢弃超量包，不把出口 IP 拉黑；pass 为 v0.4.x 兼容行为（跳过 L4 模块，不推荐）。
         </div>
       </PanelCard>
 
-      <div class="grid" style="grid-template-columns: minmax(0, 1fr); gap: 14px">
-        <PanelCard title="实例信息" sub="只读">
-          <dl class="kv">
-            <dt>版本</dt><dd class="mono">v{{ cfg?.version || '—' }}</dd>
-            <dt>网卡</dt><dd class="mono">{{ cfg?.interface || '—' }}</dd>
-            <dt>监听地址</dt><dd class="mono">{{ cfg?.web_bind || '—' }}</dd>
-            <dt>存储路径</dt><dd class="mono" :title="cfg?.store_path">{{ cfg?.store_path || '—' }}</dd>
-            <dt>审计后端</dt>
-            <dd class="mono" :title="cfg?.audit_path">
-              {{ cfg?.audit_enabled ? '文件审计已启用' : '文件审计未启用' }}
-            </dd>
-            <dt>XDP 模式</dt><dd class="mono">{{ (store.stats as never as Record<string, unknown>)?.xdp_mode || '—' }}</dd>
-          </dl>
-        </PanelCard>
+      <PanelCard title="包日志" sub="采样包日志用于排障；采样率 1/N 表示平均每 N 个包记录 1 个">
+        <div class="grid grid-3">
+          <div class="field" style="min-width: 160px">
+            <label class="field-label">启用采样</label>
+            <ToggleSwitch :model-value="packetLogEnabled" @update:model-value="(v: boolean) => (packetLogEnabled = v)" />
+          </div>
+          <div class="field"><label class="field-label">采样率 1/N</label><input v-model.number="packetLogRate" class="input mono" type="number" min="1" max="65535" /></div>
+          <div class="field"><label class="field-label">当前值</label><input class="input mono" :value="packetLogEnabled ? '1/' + packetLogRate : '已关闭'" readonly /></div>
+        </div>
+        <div class="panel-note" style="border-top: 0; padding: 10px 0 0">
+          修改后点右上角「保存运行参数」生效；内存上限（条目数/字节数）在配置文件中调整。
+        </div>
+      </PanelCard>
+    </template>
+
+    <!-- 访问与令牌 -->
+    <template v-else-if="tab === 'access'">
+      <div class="grid grid-2">
         <PanelCard title="访问令牌" sub="控制台与 API 共用">
           <div class="field">
             <label class="field-label">会话凭据</label>
@@ -296,178 +369,137 @@ async function resetToken() {
             <span class="muted" style="font-size: 11px">新令牌写回 config.toml，旧令牌立即失效</span>
           </div>
         </PanelCard>
-      </div>
-    </div>
 
-    <PanelCard title="访问控制与分片" sub="v0.5.0 · 运行时热生效">
-      <div class="setting-row">
-        <div class="sr-main">
-          <div class="sr-title">端口聚合限速</div>
-          <div class="sr-desc">按 协议 + 目的端口 聚合统计，防伪造源 IP 绕过单源限速（默认启用）</div>
-        </div>
-        <ToggleSwitch v-model="portRate.enabled" />
-      </div>
-      <div class="grid grid-3" style="margin-top: 12px">
-        <div class="field">
-          <label class="field-label">聚合限速阈值（包/窗口）</label>
-          <input v-model.number="portRate.threshold" class="input mono" type="number" min="1" />
-          <div class="field-hint">窗口 {{ portRate.tick_ms || 100 }}ms，默认 2000 包/窗口</div>
-        </div>
-        <div class="field">
-          <label class="field-label">非首片分片策略</label>
-          <select v-model="fragmentPolicy" class="select">
-            <option value="pass">pass · 放行</option>
-            <option value="rate_limit">rate_limit · 计入聚合限速</option>
-            <option value="drop">drop · 直接丢弃</option>
-          </select>
-          <div class="field-hint">{{ fragmentHint }}</div>
-        </div>
-        <div class="field">
-          <label class="field-label">限速超限处置模式</label>
-          <select v-model="blockMode" class="select">
-            <option value="hard">hard · 拉黑源 IP</option>
-            <option value="soft">soft · 只丢弃不拉黑</option>
-          </select>
-          <div class="field-hint">{{ blockModeHint }}</div>
-        </div>
-      </div>
-      <div class="muted" style="margin-top: 10px; font-size: 11px; line-height: 1.55">
-        soft 适合 NAT 出口：超限只丢弃超量包，不把出口 IP 拉黑；pass 为 v0.4.x 兼容行为（跳过 L4 模块，不推荐）。
-      </div>
-    </PanelCard>
-
-    <PanelCard title="API Token" sub="供上游应用远程调用；运行时 Token 显示一次密钥，可随时吊销" flush>
-      <div class="table-wrap">
-        <table class="dt">
-          <thead><tr><th>名称</th><th>角色</th><th>作用域</th><th>来源</th><th class="col-actions">操作</th></tr></thead>
-          <tbody>
-            <tr v-for="t in tokens" :key="t.name">
-              <td class="cell-main mono">{{ t.name }}</td>
-              <td>{{ t.role }}</td>
-              <td class="mono muted">{{ (t.scopes || []).join(', ') || '—' }}</td>
-              <td>{{ t.source === 'runtime' ? '运行时' : '配置文件' }}</td>
-              <td class="col-actions">
-                <div class="row-actions">
-                  <button v-if="t.source === 'runtime'" class="btn btn-sm" :disabled="tokenBusy" @click="revokeToken(t.name)">吊销</button>
-                  <span v-else class="muted" style="font-size: 11px">配置项</span>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!tokens.length"><td colspan="5" class="empty"><div class="title">暂无 Token</div>下方创建运行时 Token，或在配置文件中添加 [[api_tokens]]</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="grid grid-3" style="padding: 10px 12px 4px">
-        <div class="field"><label class="field-label">名称</label><input v-model="tokenName" class="input mono" placeholder="orchestrator-prod" /></div>
-        <div class="field"><label class="field-label">角色</label>
-          <select v-model="tokenRole" class="input">
-            <option value="operator">operator（读写策略）</option>
-            <option value="readonly">readonly（只读）</option>
-            <option value="admin">admin（全部权限）</option>
-          </select>
-        </div>
-        <div class="field"><label class="field-label">作用域（逗号分隔）</label><input v-model="tokenScopes" class="input mono" /></div>
-      </div>
-      <div class="spread" style="padding: 4px 12px 12px">
-        <button class="btn btn-primary btn-sm" :disabled="tokenBusy" @click="createToken">{{ tokenBusy ? '创建中…' : '创建 Token' }}</button>
-        <span class="muted" style="font-size: 11px">密钥仅在创建时返回一次；运行时 Token 保存在数据目录，重启后仍有效。</span>
-      </div>
-      <div v-if="createdToken" class="panel-note" style="padding: 8px 12px; border-top: 0">
-        新 Token 密钥（仅显示一次）：<span class="mono">{{ createdToken }}</span>
-      </div>
-    </PanelCard>
-
-    <PanelCard title="包日志" sub="采样包日志用于排障；采样率 1/N 表示平均每 N 个包记录 1 个">
-      <div class="grid grid-3">
-        <div class="field" style="min-width: 160px">
-          <label class="field-label">启用采样</label>
-          <ToggleSwitch :model-value="packetLogEnabled" @update:model-value="(v: boolean) => (packetLogEnabled = v)" />
-        </div>
-        <div class="field"><label class="field-label">采样率 1/N</label><input v-model.number="packetLogRate" class="input mono" type="number" min="1" max="65535" /></div>
-        <div class="field"><label class="field-label">当前值</label><input class="input mono" :value="packetLogEnabled ? `1/${packetLogRate}` : '已关闭'" readonly /></div>
-      </div>
-      <div class="panel-note" style="border-top: 0; padding: 10px 0 0">
-        修改后点右上角「保存运行参数」生效；内存上限（条目数/字节数）在配置文件中调整。
-      </div>
-    </PanelCard>
-
-    <div class="grid grid-2">
-      <PanelCard title="告警通知" sub="DROP 速率超过阈值时发送邮件">
-        <div class="spread" style="margin-bottom: 8px">
-          <div class="field" style="min-width: 160px">
-            <label class="field-label">启用阈值告警</label>
-            <ToggleSwitch :model-value="notify.enabled" @update:model-value="(v: boolean) => (notify.enabled = v)" />
+        <PanelCard title="只读令牌" sub="适合监控抓取与只读大屏">
+          <div class="panel-note" style="border-top: 0; padding: 0; line-height: 1.65">
+            在配置文件中设置 <span class="mono">readonly_token</span> 后，该令牌只能发 GET/HEAD/OPTIONS，
+            写操作返回 403，且不能用于控制台登录。修改需重启服务生效。
           </div>
-          <div class="field" style="width: 160px"><label class="field-label">阈值（DROP/s）</label><input v-model.number="notify.threshold_dps" class="input mono" type="number" /></div>
-          <div class="field" style="width: 140px"><label class="field-label">冷却（s）</label><input v-model.number="notify.cooldown_s" class="input mono" type="number" /></div>
+        </PanelCard>
+      </div>
+
+      <PanelCard title="API Token" sub="供上游应用远程调用；运行时 Token 显示一次密钥，可随时吊销" flush>
+        <div class="table-wrap">
+          <table class="dt">
+            <thead><tr><th>名称</th><th>角色</th><th>作用域</th><th>来源</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="t in tokens" :key="t.name">
+                <td class="cell-main mono">{{ t.name }}</td>
+                <td>{{ t.role }}</td>
+                <td class="mono muted">{{ (t.scopes || []).join(', ') || '—' }}</td>
+                <td>{{ t.source === 'runtime' ? '运行时' : '配置文件' }}</td>
+                <td class="col-actions">
+                  <div class="row-actions">
+                    <button v-if="t.source === 'runtime'" class="btn btn-sm" :disabled="tokenBusy" @click="revokeToken(t.name)">吊销</button>
+                    <span v-else class="muted" style="font-size: 11px">配置项</span>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!tokens.length"><td colspan="5" class="empty"><div class="title">暂无 Token</div>下方创建运行时 Token，或在配置文件中添加 [[api_tokens]]</td></tr>
+            </tbody>
+          </table>
         </div>
-        <div class="spread" style="margin-bottom: 8px">
-          <div class="field" style="min-width: 160px">
-            <label class="field-label">启用邮件通知</label>
-            <ToggleSwitch :model-value="notify.email.enabled" @update:model-value="(v: boolean) => (notify.email.enabled = v)" />
-          </div>
-          <div class="field" style="width: 140px"><label class="field-label">传输安全</label>
-            <select v-model="notify.email.security" class="input">
-              <option value="starttls">STARTTLS（587）</option>
-              <option value="tls">SSL/TLS（465）</option>
-              <option value="none">明文（仅内网测试）</option>
+        <div class="grid grid-3" style="padding: 10px 12px 4px">
+          <div class="field"><label class="field-label">名称</label><input v-model="tokenName" class="input mono" placeholder="orchestrator-prod" /></div>
+          <div class="field"><label class="field-label">角色</label>
+            <select v-model="tokenRole" class="input">
+              <option value="operator">operator（读写策略）</option>
+              <option value="readonly">readonly（只读）</option>
+              <option value="admin">admin（全部权限）</option>
             </select>
           </div>
+          <div class="field"><label class="field-label">作用域（逗号分隔）</label><input v-model="tokenScopes" class="input mono" /></div>
         </div>
-        <div class="grid grid-3">
-          <div class="field"><label class="field-label">SMTP 服务器</label><input v-model="notify.email.host" class="input mono" placeholder="smtp.example.com" /></div>
-          <div class="field"><label class="field-label">端口</label><input v-model.number="notify.email.port" class="input mono" type="number" /></div>
-          <div class="field"><label class="field-label">用户名</label><input v-model="notify.email.username" class="input mono" /></div>
-          <div class="field"><label class="field-label">密码/授权码</label><input v-model="notify.email.password" class="input mono" type="password" :placeholder="notify.email.has_password ? '已保存（留空表示不修改）' : ''" /></div>
-          <div class="field"><label class="field-label">发件人</label><input v-model="notify.email.from" class="input mono" placeholder="XuanArmor &lt;alert@example.com&gt;" /></div>
-          <div class="field"><label class="field-label">收件人（逗号分隔）</label><input v-model="notify.email.to" class="input mono" placeholder="ops@example.com, oncall@example.com" /></div>
+        <div class="spread" style="padding: 4px 12px 12px">
+          <button class="btn btn-primary btn-sm" :disabled="tokenBusy" @click="createToken">{{ tokenBusy ? '创建中…' : '创建 Token' }}</button>
+          <span class="muted" style="font-size: 11px">密钥仅在创建时返回一次；运行时 Token 保存在数据目录，重启后仍有效。</span>
         </div>
-        <div class="spread" style="margin-top: 8px">
-          <span class="muted" style="font-size: 11px">阈值告警按冷却时间限频发送到上述收件人。</span>
-          <div class="row-actions">
+        <div v-if="createdToken" class="panel-note" style="padding: 8px 12px; border-top: 0">
+          新 Token 密钥（仅显示一次）：<span class="mono">{{ createdToken }}</span>
+        </div>
+      </PanelCard>
+    </template>
+
+    <!-- 告警通知 -->
+    <template v-else-if="tab === 'notify'">
+      <div class="grid grid-2">
+        <PanelCard title="告警通知" sub="DROP 速率超过阈值时发送邮件">
+          <div class="spread" style="margin-bottom: 8px">
+            <div class="field" style="min-width: 160px">
+              <label class="field-label">启用阈值告警</label>
+              <ToggleSwitch :model-value="notify.enabled" @update:model-value="(v: boolean) => (notify.enabled = v)" />
+            </div>
+            <div class="field" style="width: 160px"><label class="field-label">阈值（DROP/s）</label><input v-model.number="notify.threshold_dps" class="input mono" type="number" /></div>
+            <div class="field" style="width: 140px"><label class="field-label">冷却（s）</label><input v-model.number="notify.cooldown_s" class="input mono" type="number" /></div>
+          </div>
+          <div class="spread" style="margin-bottom: 8px">
+            <div class="field" style="min-width: 160px">
+              <label class="field-label">启用邮件通知</label>
+              <ToggleSwitch :model-value="notify.email.enabled" @update:model-value="(v: boolean) => (notify.email.enabled = v)" />
+            </div>
+            <div class="field" style="width: 140px"><label class="field-label">传输安全</label>
+              <select v-model="notify.email.security" class="input">
+                <option value="starttls">STARTTLS（587）</option>
+                <option value="tls">SSL/TLS（465）</option>
+                <option value="none">明文（仅内网测试）</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-3">
+            <div class="field"><label class="field-label">SMTP 服务器</label><input v-model="notify.email.host" class="input mono" placeholder="smtp.example.com" /></div>
+            <div class="field"><label class="field-label">端口</label><input v-model.number="notify.email.port" class="input mono" type="number" /></div>
+            <div class="field"><label class="field-label">用户名</label><input v-model="notify.email.username" class="input mono" /></div>
+            <div class="field"><label class="field-label">密码/授权码</label><input v-model="notify.email.password" class="input mono" type="password" :placeholder="notify.email.has_password ? '已保存（留空表示不修改）' : ''" /></div>
+            <div class="field"><label class="field-label">发件人</label><input v-model="notify.email.from" class="input mono" placeholder="XuanArmor &lt;alert@example.com&gt;" /></div>
+            <div class="field"><label class="field-label">收件人（逗号分隔）</label><input v-model="notify.email.to" class="input mono" placeholder="ops@example.com, oncall@example.com" /></div>
+          </div>
+          <div class="spread" style="margin-top: 8px">
+            <span class="muted" style="font-size: 11px">阈值告警按冷却时间限频发送到上述收件人。</span>
             <button class="btn btn-sm" :disabled="testing" @click="testNotify">{{ testing ? '发送中…' : '发送测试邮件' }}</button>
-            <button class="btn btn-primary btn-sm" :disabled="notifyBusy" @click="saveNotify">{{ notifyBusy ? '保存中…' : '保存通知配置' }}</button>
           </div>
-        </div>
-        <div v-if="deliveries.length" class="mt-8">
-          <div class="muted" style="font-size: 11px; margin-bottom: 4px">最近投递</div>
-          <div class="table-wrap">
-            <table class="dt">
-              <thead><tr><th>时间</th><th>事件</th><th>结果</th><th class="col-num">耗时</th></tr></thead>
-              <tbody>
-                <tr v-for="(d, i) in deliveries" :key="i">
-                  <td class="mono muted">{{ d.timestamp }}</td>
-                  <td>{{ d.event }}</td>
-                  <td><span class="state" :class="d.ok ? 'ok' : 'danger'"><span class="dot" :class="d.ok ? 'ok' : 'danger'"></span>{{ d.ok ? '成功' : (d.error || '失败') }}</span></td>
-                  <td class="col-num mono">{{ d.latency_ms }}ms</td>
-                </tr>
-              </tbody>
-            </table>
+        </PanelCard>
+
+        <PanelCard title="危险信号" sub="综合 PPS、DROP 率与信任分布">
+          <div class="spread" style="align-items: baseline">
+            <div>
+              <div class="muted" style="font-size: 11px">当前危险等级</div>
+              <div class="mono" style="font-size: 26px; font-weight: 600; line-height: 1.2">L{{ dangerLevel }}</div>
+            </div>
+            <span class="state" :class="dangerTone === 'ok' ? 'ok' : dangerTone === 'danger' ? 'danger' : 'warn'">
+              <span class="dot" :class="dangerTone"></span>{{ dangerLabel }}
+            </span>
           </div>
+          <div class="progress" :class="dangerTone === 'danger' ? 'danger' : dangerTone === 'warn' ? 'warn' : 'ok'" style="margin-top: 10px">
+            <i :style="{ width: ((dangerLevel / 3) * 100) + '%' }"></i>
+          </div>
+          <div class="dl" style="margin-top: 10px">
+            <div class="dl-row"><span class="dl-key">可信来源</span><span class="dl-val">{{ store.stats?.trust_trusted || 0 }}</span></div>
+            <div class="dl-row"><span class="dl-key">中性来源</span><span class="dl-val">{{ store.stats?.trust_neutral || 0 }}</span></div>
+            <div class="dl-row"><span class="dl-key">可疑来源</span><span class="dl-val">{{ store.stats?.trust_suspicious || 0 }}</span></div>
+            <div class="dl-row"><span class="dl-key">恶意来源</span><span class="dl-val">{{ store.stats?.trust_malicious || 0 }}</span></div>
+          </div>
+        </PanelCard>
+      </div>
+
+      <PanelCard v-if="deliveries.length" title="最近投递" sub="阈值告警与测试邮件的投递结果">
+        <div class="table-wrap">
+          <table class="dt">
+            <thead><tr><th>时间</th><th>事件</th><th>结果</th><th class="col-num">耗时</th></tr></thead>
+            <tbody>
+              <tr v-for="(d, i) in deliveries" :key="i">
+                <td class="mono muted">{{ d.timestamp }}</td>
+                <td>{{ d.event }}</td>
+                <td><span class="state" :class="d.ok ? 'ok' : 'danger'"><span class="dot" :class="d.ok ? 'ok' : 'danger'"></span>{{ d.ok ? '成功' : (d.error || '失败') }}</span></td>
+                <td class="col-num mono">{{ d.latency_ms }}ms</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </PanelCard>
+    </template>
 
-      <PanelCard title="危险信号" sub="综合 PPS、DROP 率与信任分布">
-        <div class="spread" style="align-items: baseline">
-          <div>
-            <div class="muted" style="font-size: 11px">当前危险等级</div>
-            <div class="mono" style="font-size: 26px; font-weight: 600; line-height: 1.2">L{{ dangerLevel }}</div>
-          </div>
-          <span class="state" :class="dangerTone === 'ok' ? 'ok' : dangerTone === 'danger' ? 'danger' : 'warn'">
-            <span class="dot" :class="dangerTone"></span>{{ dangerLabel }}
-          </span>
-        </div>
-        <div class="progress" :class="dangerTone === 'danger' ? 'danger' : dangerTone === 'warn' ? 'warn' : 'ok'" style="margin-top: 10px">
-          <i :style="{ width: ((dangerLevel / 3) * 100) + '%' }"></i>
-        </div>
-        <div class="dl" style="margin-top: 10px">
-          <div class="dl-row"><span class="dl-key">可信来源</span><span class="dl-val">{{ store.stats?.trust_trusted || 0 }}</span></div>
-          <div class="dl-row"><span class="dl-key">中性来源</span><span class="dl-val">{{ store.stats?.trust_neutral || 0 }}</span></div>
-          <div class="dl-row"><span class="dl-key">可疑来源</span><span class="dl-val">{{ store.stats?.trust_suspicious || 0 }}</span></div>
-          <div class="dl-row"><span class="dl-key">恶意来源</span><span class="dl-val">{{ store.stats?.trust_malicious || 0 }}</span></div>
-        </div>
-      </PanelCard>
-
+    <!-- 外观 -->
+    <template v-else-if="tab === 'appearance'">
       <PanelCard title="外观" sub="主题与配色只保存在本机浏览器，不写服务端配置">
         <div class="setting-row">
           <div class="sr-main">
@@ -483,7 +515,7 @@ async function resetToken() {
         <div class="setting-row">
           <div class="sr-main">
             <div class="sr-title">配色</div>
-            <div class="sr-desc">A 冷灰青为默认；深色下酸绿对比更强，单色最克制。临时预览可用 ?palette=</div>
+            <div class="sr-desc">冷灰青为默认；深色下酸绿对比更强，单色最克制。临时预览可用 ?palette=</div>
           </div>
           <div class="segmented">
             <button v-for="p in PALETTES" :key="p" :class="{ active: palette === p }" @click="setPalette(p)">
@@ -492,6 +524,33 @@ async function resetToken() {
           </div>
         </div>
       </PanelCard>
-    </div>
+    </template>
+
+    <!-- 实例信息 -->
+    <template v-else>
+      <div class="grid grid-2">
+        <PanelCard title="实例信息" sub="只读">
+          <dl class="kv">
+            <dt>版本</dt><dd class="mono">v{{ cfg?.version || '—' }}</dd>
+            <dt>网卡</dt><dd class="mono">{{ cfg?.interface || '—' }}</dd>
+            <dt>监听地址</dt><dd class="mono">{{ cfg?.web_bind || '—' }}</dd>
+            <dt>存储路径</dt><dd class="mono" :title="cfg?.store_path">{{ cfg?.store_path || '—' }}</dd>
+            <dt>审计后端</dt>
+            <dd class="mono" :title="cfg?.audit_path">
+              {{ cfg?.audit_enabled ? '文件审计已启用' : '文件审计未启用' }}
+            </dd>
+            <dt>XDP 模式</dt><dd class="mono">{{ (store.stats as never as Record<string, unknown>)?.xdp_mode || '—' }}</dd>
+          </dl>
+        </PanelCard>
+        <PanelCard title="说明" sub="这些信息来自配置文件与运行时状态">
+          <div class="panel-note" style="border-top: 0; padding: 0; line-height: 1.75">
+            实例信息在启动时读取配置，修改网卡/监听地址/存储路径需要编辑
+            <span class="mono">config.toml</span> 后重启服务。
+            <br />
+            防护模块的启用开关在「编排 › 防护模块」；名单与规则分别在「拦截」分组下。
+          </div>
+        </PanelCard>
+      </div>
+    </template>
   </div>
 </template>
