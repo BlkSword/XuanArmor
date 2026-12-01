@@ -718,7 +718,7 @@ impl ControlState {
             cfg.packet_log_sample_rate = snapshot.packet_log_sample_rate;
             cfg.project_enabled = u8::from(snapshot.protection_projects_enabled);
             cfg.port_rate_limit_enabled = u8::from(snapshot.port_rate_limit.enabled);
-        cfg.port_rate_skip_ephemeral = u8::from(snapshot.port_rate_limit.ignore_ephemeral);
+            cfg.port_rate_skip_ephemeral = u8::from(snapshot.port_rate_limit.ignore_ephemeral);
             cfg.rate_limit_dport_grouping = u8::from(snapshot.rate_limit.dport_grouping);
             cfg.fragment_policy = fragment_policy_to_u8(&snapshot.fragment_policy);
             cfg.rate_limit_soft = u8::from(snapshot.rate_limit_block_mode == "soft");

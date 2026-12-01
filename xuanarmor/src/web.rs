@@ -1057,6 +1057,14 @@ struct SeriesQuery {
     /// 期望返回的最大点数（0 = 不降采样）；缺省按 duration_s 自动选择。
     #[serde(default)]
     points: Option<usize>,
+    /// 增量拉取（v0.5.7）：只返回晚于该 wall-clock 纳秒的时间点。
+    ///
+    /// 控制台每 3 秒轮询整个窗口会重复传输 99% 的旧数据（1h 窗口 gzip 4KB，其中新增只有 1 个点）。
+    /// 带上上次响应里最后一点的 timestamp_ns 即可只取新点；增量模式下服务端不降采样，
+    /// 因为降采样后的点无法与增量数据拼接。用 wall-clock ns 是为了让客户端直接复用
+    /// 已经拿到的 timestamp_ns，不必自己维护单调时钟换算。
+    #[serde(default)]
+    since_ns: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1200,16 +1208,34 @@ async fn metrics_series_handler(
 ) -> Json<serde_json::Value> {
     // duration_s 受窗口容量（8640 点）天然约束，这里只做防御性上限。
     let duration_s = q.duration_s.min(86_400 * 7);
-    let series = state.stats.timeseries.read().await.snapshot(duration_s);
+    // wall-clock ns -> 单调秒：内部时间轴是 CLOCK_MONOTONIC。
+    let offset_ns = wall_clock_offset_ns();
+    let since_mono = q.since_ns.map(|ns| {
+        let mono_ns = (ns as i128).saturating_sub(offset_ns).max(0) as u64;
+        mono_ns / 1_000_000_000
+    });
+    let series = match since_mono {
+        Some(since) => {
+            let window = state.stats.timeseries.read().await.snapshot(duration_s);
+            window
+                .into_iter()
+                .filter(|p| p.timestamp > since)
+                .collect::<Vec<_>>()
+        }
+        None => state.stats.timeseries.read().await.snapshot(duration_s),
+    };
     // v0.5.4：按时间范围降采样，避免 24h 视图一次返回 8640 点（约 2.5 MB）。
-    let max_points = q
-        .points
-        .map(|p| p.min(2000))
-        .unwrap_or_else(|| default_series_points(duration_s));
+    // v0.5.7：增量请求不降采样（客户端要把新点拼到已有序列上）。
+    let max_points = if q.since_ns.is_some() {
+        0
+    } else {
+        q.points
+            .map(|p| p.min(2000))
+            .unwrap_or_else(|| default_series_points(duration_s))
+    };
     let raw_len = series.len();
     let series = downsample_series(series, max_points);
     // 时序点内部使用单调秒；额外返回 wall-clock 纳秒，前端无需自行换算。
-    let offset_ns = wall_clock_offset_ns();
     let slim: Vec<serde_json::Value> = series
         .iter()
         .map(|p| {
@@ -1231,6 +1257,8 @@ async fn metrics_series_handler(
         "series": slim,
         "points": point_count,
         "downsampled": point_count < raw_len,
+        // 增量模式下服务端保证不降采样；该字段让客户端明确能否拼接。
+        "incremental": q.since_ns.is_some(),
     }))
 }
 
