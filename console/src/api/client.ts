@@ -300,11 +300,60 @@ async function raw<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+/**
+ * 读接口短缓存（v0.5.6）。
+ *
+ * 每个视图在 onMounted 里各自拉数据，而路由切换会重建组件 —— 所以在「总览 ↔ 攻击事件」
+ * 之间来回点，每次都会把整页的接口重新打一遍。这里加一层 5s TTL + 并发去重的缓存：
+ *
+ * - 切页/切标签在 TTL 内直接命中，不产生请求；
+ * - 同一路径的并发请求合并成一个（此前 stats 与 series 会被多个组件同时触发）；
+ * - 写操作（封禁/改配置…）走 mutate()，会整体失效，避免看到操作前的旧数据；
+ * - 全局 3s 轮询与用户手动刷新走 `fresh`，保证实时性不受缓存影响。
+ */
+const CACHE_TTL_MS = 5000
+/**
+ * 按路径分级的 TTL：配置类接口几乎不变，没必要每次切页都重拉；
+ * 计数/列表类保持 5s，避免看到过期数据。
+ */
+const CACHE_TTL_BY_PREFIX: Array<[string, number]> = [
+  ['/api/version/check', 60_000],
+  ['/api/config', 30_000],
+  ['/api/protection-modules', 30_000],
+  ['/api/whitelist', 30_000],
+  ['/api/threat-intel', 30_000],
+  ['/api/hub/', 20_000],
+  ['/api/map-usage', 10_000],
+]
+function ttlFor(path: string): number {
+  for (const [prefix, ttl] of CACHE_TTL_BY_PREFIX) {
+    if (path.startsWith(prefix)) return ttl
+  }
+  return CACHE_TTL_MS
+}
+interface CacheEntry { at: number; value: unknown }
+const readCache = new Map<string, CacheEntry>()
+const inflight = new Map<string, Promise<unknown>>()
+
+/** 让所有读缓存失效（写操作后、登录/登出后调用）。 */
+export function invalidateReadCache() {
+  readCache.clear()
+}
+
 /** 读接口：live/auto 模式失败时返回 null（页面显示空状态），不再静默回退演示数据。 */
-async function fetchOrNull<T>(path: string): Promise<T | null> {
+async function fetchOrNull<T>(path: string, fresh = false): Promise<T | null> {
   if (state.mode === 'mock') return null
+  if (!fresh) {
+    const hit = readCache.get(path)
+    if (hit && Date.now() - hit.at < ttlFor(path)) return hit.value as T
+    const pending = inflight.get(path)
+    if (pending) return pending as Promise<T>
+  }
   try {
-    const value = await raw<T>(path)
+    const task = raw<T>(path)
+    inflight.set(path, task as Promise<unknown>)
+    const value = await task
+    readCache.set(path, { at: Date.now(), value })
     state.live = true
     state.connectedOnce = true
     return value
@@ -315,12 +364,16 @@ async function fetchOrNull<T>(path: string): Promise<T | null> {
     if (state.mode === 'live' || state.connectedOnce) throw err
     state.live = false
     return null
+  } finally {
+    inflight.delete(path)
   }
 }
 
 /** 写接口：失败必须抛出，避免"看起来成功实际没生效"。 */
 async function mutate(path: string, body: unknown, method = 'POST'): Promise<void> {
   if (state.mode === 'mock') return
+  // 写操作后旧读数全部作废：否则页面刷新会命中 5s 缓存，看起来像"操作没生效"。
+  invalidateReadCache()
   await raw(path, { method, body: JSON.stringify(body) })
   state.live = true
 }
@@ -401,9 +454,10 @@ export const api = {
     }
   },
 
-  async stats(): Promise<Stats> {
+  /** fresh=true 时绕过 5s 读缓存（全局轮询、手动刷新用）。 */
+  async stats(fresh = false): Promise<Stats> {
     if (state.mode === 'mock') return mock.makeStats()
-    const r = await fetchOrNull<Stats>('/api/stats')
+    const r = await fetchOrNull<Stats>('/api/stats', fresh)
     return r ?? emptyStats()
   },
   async mapUsage(): Promise<MapUsage> {
@@ -436,12 +490,12 @@ export const api = {
     }
   },
   /** 流量曲线：duration_s 由时间范围选择器决定，图表随范围切换而变化。 */
-  async series(durationSeconds = 3600): Promise<SeriesPoint[]> {
+  async series(durationSeconds = 3600, fresh = false): Promise<SeriesPoint[]> {
     if (state.mode === 'mock') {
       mockSeries = mock.makeSeries(Math.max(24, Math.min(120, Math.round(durationSeconds / 60))))
       return mockSeries
     }
-    const r = await fetchOrNull<unknown>(`/api/metrics/series?duration_s=${Math.max(60, Math.floor(durationSeconds))}`)
+    const r = await fetchOrNull<unknown>(`/api/metrics/series?duration_s=${Math.max(60, Math.floor(durationSeconds))}`, fresh)
     return r ? normalizeSeries(r) : []
   },
   /**
