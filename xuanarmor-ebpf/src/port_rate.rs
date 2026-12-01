@@ -2,6 +2,15 @@ use crate::maps::{PORT_RATE_LIMIT_CFG, PORT_RATE_MAP};
 use xuanarmor_common::pure::fixed_window_step;
 use xuanarmor_common::{PortRateKey, RateCounter};
 
+/// 该目的端口是否应参与聚合限速计数。
+///
+/// 跳过客户端临时端口（≥ 32768）：本机出站连接的回包目的端口就是这些，
+/// 它们对"防伪造源洪水"没有意义，却会把 4096 条的表填满。
+#[inline]
+pub fn countable(dport: u16, skip_ephemeral: bool) -> bool {
+    xuanarmor_common::pure::port_rate_countable(dport, skip_ephemeral)
+}
+
 /// 按目的端口速率计数并返回是否超限。
 ///
 /// 防换源 IP 绕过：per-IP 限速在源 IP 随机化时失效，

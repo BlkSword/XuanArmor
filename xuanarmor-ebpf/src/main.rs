@@ -64,6 +64,8 @@ struct PacketCtx<'a> {
     packet_log_sample_rate: u16,
     /// Trust Score 开关缓存：关闭时热路径完全不碰 TRUST_MAP（默认关闭）。
     trust_enabled: u8,
+    /// 端口聚合限速是否跳过临时端口（0=全部统计，1=只统计服务端口）
+    port_rate_skip_ephemeral: u8,
 }
 
 #[xdp]
@@ -110,6 +112,7 @@ fn try_xuanarmor(ctx: &XdpContext) -> u32 {
         packet_log_enabled: 0,
         packet_log_sample_rate: 0,
         trust_enabled: 0,
+        port_rate_skip_ephemeral: 0,
     };
 
     match unsafe { (*eth).proto } {
@@ -153,6 +156,7 @@ fn try_xuanarmor(ctx: &XdpContext) -> u32 {
     pc.packet_log_enabled = runtime.packet_log_enabled;
     pc.packet_log_sample_rate = runtime.packet_log_sample_rate;
     pc.trust_enabled = runtime.trust_enabled;
+    pc.port_rate_skip_ephemeral = runtime.port_rate_skip_ephemeral;
 
     if is_whitelisted(&src_key) {
         unsafe { with_stats(|s| s.total_passed += 1) };
@@ -579,7 +583,11 @@ fn check_tcp_drop(pc: &mut PacketCtx, syn_proxy_enabled: u8, port_rate_enabled: 
     // 无论 handle_syn 是否挑战都会直接 return，若把端口限速放在分支之后，
     // 伪造随机源 SYN（每源都低于挑战阈值 → handle_syn 返回 NO_ACTION）
     // 永远走不到限速，v0.5.0 宣称的兜底实际失效（审阅问题 P0-1）。
-    if port_rate_enabled != 0 {
+    // 只对服务端口计数：本机出站连接的回包目的端口是临时端口（≥32768），
+    // 给它们建条目会把 PORT_RATE_MAP 塞满并把真正热端口的计数挤出 LRU。
+    if port_rate_enabled != 0
+        && port_rate::countable(pc.dport, pc.port_rate_skip_ephemeral != 0)
+    {
         let key = PortRateKey {
             protocol: pc.protocol,
             dport: pc.dport.to_be(),
@@ -696,7 +704,10 @@ fn check_udp_drop(pc: &mut PacketCtx, udp_flood_enabled: u8, port_rate_enabled: 
     }
 
     // per-port 限速：防换源 IP 绕过（per-IP 计数随源变化，端口维度恒定累计）
-    if port_rate_enabled != 0 && pc.project_flags & project_modules::UDP_FLOOD != 0 {
+    if port_rate_enabled != 0
+        && pc.project_flags & project_modules::UDP_FLOOD != 0
+        && port_rate::countable(pc.dport, pc.port_rate_skip_ephemeral != 0)
+    {
         let key = PortRateKey {
             protocol: pc.protocol,
             dport: pc.dport.to_be(),
