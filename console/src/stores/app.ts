@@ -1,5 +1,5 @@
 import { computed, reactive, ref } from 'vue'
-import { api, demoMode as clientDemoMode } from '../api/client'
+import { api, demoMode as clientDemoMode, invalidateReadCache } from '../api/client'
 import type { AuditEntry, Role, SeriesPoint, Stats } from '../api/types'
 
 export const demoMode = () => clientDemoMode()
@@ -123,7 +123,11 @@ export async function refresh(force = false) {
   if (!store.autoRefresh && !force) return
   if (force) seriesLoading.value = true
   try {
-    const [stats, series] = await Promise.all([api.stats(), api.series(rangeSeconds.value)])
+    // 全局轮询/手动刷新必须绕过读缓存，否则 3s 轮询会一直命中 5s TTL 拿到旧值
+    const [stats, series] = await Promise.all([
+      api.stats(true),
+      api.series(rangeSeconds.value, true),
+    ])
     store.stats = stats
     store.series = series
     store.lastUpdated = Date.now()
@@ -228,6 +232,7 @@ export function openSearch(seed = '') {
 }
 
 export async function logout() {
+  invalidateReadCache()
   setRole('admin')
   // 清掉后端下发的 HttpOnly 会话 Cookie，否则刷新页面仍会被自动认证。
   try {

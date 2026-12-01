@@ -515,7 +515,10 @@ async function resetToken() {
         <div class="setting-row">
           <div class="sr-main">
             <div class="sr-title">配色</div>
-            <div class="sr-desc">冷灰青为默认；深色下酸绿对比更强，单色最克制。临时预览可用 ?palette=</div>
+            <div class="sr-desc">
+              冷灰青（teal）为默认；深色下酸绿（lime）对比更强，单色（mono）最克制。
+              地址后加 <span class="mono">?palette=mono</span> 可临时预览，只对当前页面生效。
+            </div>
           </div>
           <div class="segmented">
             <button v-for="p in PALETTES" :key="p" :class="{ active: palette === p }" @click="setPalette(p)">
