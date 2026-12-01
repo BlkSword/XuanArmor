@@ -21,7 +21,7 @@ const isLogin = computed(() => route.path === '/login')
 watch(() => route.path, () => {
   if (drawer.open) closeDrawer()
 })
-let timer: number | undefined
+
 let es: EventSource | undefined
 
 /** g 前缀跳页：g o 总览 / g a 分析 / g e 事件 / g p 包日志 / g u 审计 / g l 名单 / g r 规则 / g n 编排 / g s 设置 */
@@ -110,19 +110,57 @@ function connectAuditStream() {
 const onSaved = () => refresh(true)
 let updateTimer: number | undefined
 
+/**
+ * 自适应刷新间隔（v0.5.7）。
+ *
+ * 固定 3s 轮询在空闲机器上纯属空转（数据几乎不变），而在被攻击时 3s 又偏慢。
+ * 按当前 DROP 速率与危险等级分三档；页面隐藏时直接停轮询（visibilitychange 恢复并立即刷新）。
+ */
+function pollInterval(): number {
+  if (document.hidden) return 0
+  const s = store.stats as Record<string, number> | null
+  const dps = Number(s?.current_dps || 0)
+  const danger = Number(s?.danger_level || 0)
+  if (danger > 0 || dps >= 200) return 1500   // 正在被打：接近实时
+  if (dps > 0 || Number(s?.current_pps || 0) > 50) return 3000 // 有流量：常规
+  return 10_000                               // 空闲：降到 10s
+}
+
+/** 递归 setTimeout 而非 setInterval：每轮按最新数据重新决定下一次间隔。 */
+let pollTimer: number | undefined
+function schedulePoll(delay = pollInterval()) {
+  if (pollTimer) window.clearTimeout(pollTimer)
+  if (!delay) { pollTimer = undefined; return }
+  pollTimer = window.setTimeout(async () => {
+    await refresh()
+    schedulePoll()
+  }, delay)
+}
+function onVisibilityChange() {
+  if (document.hidden) {
+    if (pollTimer) window.clearTimeout(pollTimer)
+    pollTimer = undefined
+    return
+  }
+  // 回到前台：立刻拉一次，再恢复自适应节奏
+  refresh().finally(() => schedulePoll())
+}
+
 onMounted(() => {
   checkUpdate()
   updateTimer = window.setInterval(checkUpdate, 30 * 60 * 1000)
   initTheme()
   bootstrapAuth()
-  timer = window.setInterval(() => refresh(), 3000)
+  schedulePoll()
+  document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('keydown', onKey)
   window.addEventListener('xuanarmor:saved', onSaved)
   // Live audit stream is only useful when the console is served by XuanArmor.
   if (location.protocol.startsWith('http')) connectAuditStream()
 })
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
+  if (pollTimer) window.clearTimeout(pollTimer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   if (updateTimer) clearInterval(updateTimer)
   if (sseRetryTimer) window.clearTimeout(sseRetryTimer)
   es?.close()

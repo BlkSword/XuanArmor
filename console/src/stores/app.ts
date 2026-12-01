@@ -56,6 +56,8 @@ function syncRangeUrl(next: RangeKey) {
 export function setRange(next: RangeKey) {
   range.value = next
   syncRangeUrl(next)
+  // 窗口变了：增量状态作废，下一轮整窗重拉
+  resetSeriesState()
   refresh(true)
 }
 export const live = ref(false)
@@ -119,15 +121,78 @@ export function clearLiveAudit() {
   liveAudit.items.splice(0)
 }
 
+/**
+ * 时序窗口加载（v0.5.7）：能增量就只取新点。
+ *
+ * 每轮整窗重拉会重复传 99% 的旧数据（1h 窗口 gzip 4KB，而新增只有 1 个点）。
+ * 这里维护"上次成功的窗口"：
+ * - 窗口切了 / 上次被降采样 / 断档太久（> 2 分钟没更新）→ 整窗重拉；
+ * - 否则带 since_ns 只取增量，拼到已有点上并裁掉窗口外的旧点。
+ */
+let seriesState: { hoursKey: number; downsampled: boolean; lastAt: number; lastNs: number } | null = null
+const SERIES_GAP_LIMIT_MS = 120_000
+
+async function loadSeries(): Promise<SeriesPoint[]> {
+  const seconds = rangeSeconds.value
+  const now = Date.now()
+  const prev = seriesState
+  const reusable =
+    prev !== null &&
+    prev.hoursKey === seconds &&
+    !prev.downsampled &&
+    now - prev.lastAt < SERIES_GAP_LIMIT_MS &&
+    prev.lastNs > 0
+
+  // 整窗拉取：首次、切窗口、上次被降采样、或断档太久
+  if (!reusable || prev === null) {
+    const page = await api.seriesPage(seconds, true)
+    seriesState = {
+      hoursKey: seconds,
+      downsampled: page.downsampled,
+      lastAt: now,
+      lastNs: api.lastSeriesPointNs(page.points),
+    }
+    return page.points
+  }
+
+  const page = await api.seriesPage(seconds, true, prev.lastNs)
+  if (!page.incremental || page.downsampled) {
+    // 服务端没按增量返回（旧版本/降采样），退回整窗数据，避免拼接出错
+    const full = await api.seriesPage(seconds, true)
+    seriesState = {
+      hoursKey: seconds,
+      downsampled: full.downsampled,
+      lastAt: now,
+      lastNs: api.lastSeriesPointNs(full.points),
+    }
+    return full.points
+  }
+  const cutoff = now - seconds * 1000
+  const trimmed = store.series.concat(page.points).filter((p) => p.t >= cutoff)
+  seriesState = {
+    hoursKey: seconds,
+    downsampled: false,
+    lastAt: now,
+    lastNs: api.lastSeriesPointNs(trimmed) || prev.lastNs,
+  }
+  return trimmed.length ? trimmed : store.series
+}
+
+/** 切换时间范围时丢弃增量状态，下一轮整窗重拉。 */
+export function resetSeriesState() {
+  seriesState = null
+}
+
 export async function refresh(force = false) {
   if (!store.autoRefresh && !force) return
   if (force) seriesLoading.value = true
   try {
-    // 全局轮询/手动刷新必须绕过读缓存，否则 3s 轮询会一直命中 5s TTL 拿到旧值
-    const [stats, series] = await Promise.all([
+    // 全局轮询/手动刷新必须绕过读缓存，否则轮询会一直命中 5s TTL 拿到旧值
+    const [stats, page] = await Promise.all([
       api.stats(true),
-      api.series(rangeSeconds.value, true),
+      loadSeries(),
     ])
+    const series = page
     store.stats = stats
     store.series = series
     store.lastUpdated = Date.now()

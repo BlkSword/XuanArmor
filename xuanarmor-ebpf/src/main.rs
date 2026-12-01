@@ -585,9 +585,7 @@ fn check_tcp_drop(pc: &mut PacketCtx, syn_proxy_enabled: u8, port_rate_enabled: 
     // 永远走不到限速，v0.5.0 宣称的兜底实际失效（审阅问题 P0-1）。
     // 只对服务端口计数：本机出站连接的回包目的端口是临时端口（≥32768），
     // 给它们建条目会把 PORT_RATE_MAP 塞满并把真正热端口的计数挤出 LRU。
-    if port_rate_enabled != 0
-        && port_rate::countable(pc.dport, pc.port_rate_skip_ephemeral != 0)
-    {
+    if port_rate_enabled != 0 && port_rate::countable(pc.dport, pc.port_rate_skip_ephemeral != 0) {
         let key = PortRateKey {
             protocol: pc.protocol,
             dport: pc.dport.to_be(),

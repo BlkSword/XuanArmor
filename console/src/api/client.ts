@@ -491,12 +491,41 @@ export const api = {
   },
   /** 流量曲线：duration_s 由时间范围选择器决定，图表随范围切换而变化。 */
   async series(durationSeconds = 3600, fresh = false): Promise<SeriesPoint[]> {
+    const page = await api.seriesPage(durationSeconds, fresh)
+    return page.points
+  },
+
+  /**
+   * 时序窗口（v0.5.7）：支持增量。
+   *
+   * - sinceNs 为空：整窗拉取，返回 downsampled 标记；
+   * - sinceNs 有值：只取比它更新的点（服务端不降采样），客户端自己拼到已有点上。
+   *
+   * 增量只在「上一份数据没有被降采样」时才可用：降采样序列的相邻点间隔是 120s，
+   * 拼上 10s 粒度的新点会得到一条错误曲线。
+   */
+  async seriesPage(durationSeconds = 3600, fresh = false, sinceNs?: number): Promise<{ points: SeriesPoint[]; downsampled: boolean; incremental: boolean }> {
     if (state.mode === 'mock') {
       mockSeries = mock.makeSeries(Math.max(24, Math.min(120, Math.round(durationSeconds / 60))))
-      return mockSeries
+      return { points: mockSeries, downsampled: false, incremental: false }
     }
-    const r = await fetchOrNull<unknown>(`/api/metrics/series?duration_s=${Math.max(60, Math.floor(durationSeconds))}`, fresh)
-    return r ? normalizeSeries(r) : []
+    const params = new URLSearchParams()
+    params.set('duration_s', String(Math.max(60, Math.floor(durationSeconds))))
+    if (sinceNs && sinceNs > 0) params.set('since_ns', String(Math.floor(sinceNs)))
+    const r = await fetchOrNull<unknown>(`/api/metrics/series?${params.toString()}`, fresh)
+    if (!r) return { points: [], downsampled: false, incremental: false }
+    const box = asRaw(r)
+    return {
+      points: normalizeSeries(r),
+      downsampled: box.downsampled === true,
+      incremental: box.incremental === true,
+    }
+  },
+
+  /** 最近一次 seriesPage 返回的最后一个点（wall ns），供增量请求使用。 */
+  lastSeriesPointNs(points: SeriesPoint[]): number {
+    const last = points[points.length - 1]
+    return last ? Math.round(last.t * 1e6) : 0
   },
   /**
    * 小时级回看（v0.5.5）：7d/30d 窗口。

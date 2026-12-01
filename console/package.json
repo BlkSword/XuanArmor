@@ -1,7 +1,7 @@
 {
   "name": "xuanarmor-console",
   "private": true,
-  "version": "0.5.6",
+  "version": "0.5.7",
   "type": "module",
   "description": "XuanArmor host protection console",
   "scripts": {
