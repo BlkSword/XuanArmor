@@ -1358,7 +1358,20 @@ fn init_config_map(ebpf: &mut Ebpf, config: &Config) -> anyhow::Result<()> {
         rate_limit_dport_grouping: u8::from(config.rate_limit.dport_grouping),
         fragment_policy: fragment_policy_to_u8(&config.xdp.fragment_policy),
         rate_limit_soft: u8::from(config.rate_limit.block_mode.eq_ignore_ascii_case("soft")),
-        padding: [0; 2],
+        // 是否配置了「所有目标」项目；真正的值会在 init_protection_projects_map 里按展开结果重写
+        project_wildcard: u8::from(
+            config
+                .protection_projects
+                .iter()
+                .any(|p| {
+                    p.enabled
+                        && (p.target_ips.is_empty()
+                            || p.target_ips
+                                .iter()
+                                .any(|t| matches!(t.trim(), "*" | "any" | "0.0.0.0/0")))
+                }),
+        ),
+        padding: [0; 1],
     };
     tracing::debug!(
         "init_config_map: tcp_reset_on_drop={} trust={}/{} geoip_default={}",

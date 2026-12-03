@@ -428,6 +428,8 @@ fn check_project_policy(pc: &mut PacketCtx) -> u32 {
     if runtime.project_enabled == 0 || pc.fragment {
         return NO_ACTION;
     }
+    // 通配项目（target_ips 为空 = 所有目标）存在时才多查两档，否则热路径与之前完全一致。
+    let wildcard = runtime.project_wildcard != 0;
 
     // 防护项目仅匹配 IPv4 包（src family 与包 family 一致，可作判断依据）
     let Some(xuanarmor_common::IpFamily::Ipv4) = pc.src.family() else {
@@ -451,22 +453,38 @@ fn check_project_policy(pc: &mut PacketCtx) -> u32 {
     };
     let mut policy: Option<ProjectPolicy> = None;
     let mut idx: u64 = 0;
-    while idx < 4 {
+    let tiers: u64 = if wildcard { 6 } else { 4 };
+    while idx < tiers {
         match idx {
             0 => {
+                best.addr = addr;
                 best.dport = dport;
                 best.protocol = pc.protocol;
             }
             1 => {
+                best.addr = addr;
                 best.dport = dport;
                 best.protocol = 0;
             }
             2 => {
+                best.addr = addr;
                 best.dport = 0;
                 best.protocol = pc.protocol;
             }
-            _ => {
+            3 => {
+                best.addr = addr;
                 best.dport = 0;
+                best.protocol = 0;
+            }
+            // 通配目标：addr=0 表示「所有目的 IP」，优先级低于任何精确项目
+            4 => {
+                best.addr = 0;
+                best.dport = dport;
+                best.protocol = pc.protocol;
+            }
+            _ => {
+                best.addr = 0;
+                best.dport = dport;
                 best.protocol = 0;
             }
         }

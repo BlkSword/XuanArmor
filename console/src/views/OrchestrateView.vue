@@ -12,6 +12,22 @@ import { fmtCompact } from '../utils/format'
 type Tab = 'modules' | 'projects'
 const tab = ref<Tab>('modules')
 
+/** 防护项目的模块 id → 中文名（与新增/编辑弹窗的模块列表一致）。 */
+const MODULE_LABELS: Record<string, string> = {
+  syn_flood: 'SYN Flood',
+  syn_proxy: 'SYN Flood',
+  udp_flood: 'UDP Flood',
+  icmp_flood: 'ICMP Flood',
+  rate_limit: '速率限制',
+  l7_scan: 'L7 指纹',
+  geoip: 'GeoIP',
+  conn_track: '连接跟踪',
+  adaptive: '自适应(未生效)',
+  tcp_reset: 'TCP RST(未生效)',
+  port_acl: '端口 ACL(未生效)',
+}
+const moduleLabel = (id: string) => MODULE_LABELS[id] || id
+
 /* ── 防护模块 ───────────────────────────────────────────── */
 const modules = ref<ModuleState[]>([])
 const loading = ref(true)
@@ -173,7 +189,7 @@ onMounted(() => {
                     <span class="dot" :class="tone(p.action)"></span>{{ p.action.toUpperCase() }}
                   </span>
                 </td>
-                <td class="muted">{{ p.enabled_modules.length ? p.enabled_modules.join(' · ') : '按全局配置' }}</td>
+                <td class="muted">{{ p.enabled_modules.length ? p.enabled_modules.map(moduleLabel).join(' · ') : '按全局配置' }}</td>
                 <td><ToggleSwitch :model-value="p.enabled" @update:model-value="(v: boolean) => toggleProject(p, v)" /></td>
                 <td class="col-actions">
                   <div class="row-actions">

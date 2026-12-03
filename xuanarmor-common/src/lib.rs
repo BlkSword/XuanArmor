@@ -313,8 +313,11 @@ pub struct RuntimeConfig {
     /// 端口聚合限速是否跳过临时端口：0=统计全部（旧行为），1=只统计 < 32768 的目的端口。
     /// 置 1 可避免本机出站连接的回包把 PORT_RATE_MAP 塞满（v0.5.6 修复）。
     pub port_rate_skip_ephemeral: u8,
+    /// 是否存在「所有目标」防护项目（v0.5.8）：1 时数据面多查两档通配键（addr=0）。
+    /// 没有通配项目时保持 0，热路径完全不多查。
+    pub project_wildcard: u8,
     /// 显式尾部填充，保证 repr(C) 无隐式未初始化 padding
-    pub padding: [u8; 2],
+    pub padding: [u8; 1],
 }
 
 /// 采样数据包日志（由 eBPF 通过 Ring Buffer 上报）

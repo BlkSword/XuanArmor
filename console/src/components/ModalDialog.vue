@@ -20,13 +20,15 @@ interface ModalForm {
   description: string
   actionMode: string
   target: string
+  /** v0.5.8：勾选后不填目标，表示「所有目标」（后端存空 target_ips） */
+  allTargets: boolean
   port: string
   modules: string[]
 }
 
 const form = reactive<ModalForm>({
   ip: '', duration: 300, cidr: '', protocol: 'tcp', dport: '', action: 'accept',
-  pattern: '', mask: '', name: '', description: '', actionMode: 'defend', target: '', port: '',
+  pattern: '', mask: '', name: '', description: '', actionMode: 'defend', target: '', allTargets: false, port: '',
   modules: [],
 })
 
@@ -52,13 +54,31 @@ watch(() => modal.open, (v) => {
     name: text('name'),
     description: text('description'),
     actionMode: text('actionMode', 'defend'),
-    target: stringList(p.target_ips).join(', '),
+    target: stringList(p.target_ips).filter((t) => !['*', 'any', '0.0.0.0/0'].includes(t)).join(', '),
+    allTargets: stringList(p.target_ips).length === 0
+      || stringList(p.target_ips).some((t) => ['*', 'any', '0.0.0.0/0'].includes(t)),
     port: text('dport'),
     modules: stringList(p.enabled_modules),
   })
 })
 
-const MODULES = ['l7_scan', 'rate_limit', 'conn_track', 'syn_proxy', 'udp_flood', 'icmp_flood', 'geoip', 'adaptive']
+/**
+ * 防护项目可选的「防御模块」。
+ *
+ * v0.5.8：只列数据面**真正按项目位图过滤**的模块（eBPF 里读取 project_flags 的 7 个）。
+ * 此前的 syn_proxy 其实是 syn_flood；adaptive / tcp_reset / port_acl 三个位在数据面
+ * 属于保留位、不生效，列出来会让人以为勾了就起作用（后台现在也会对未知模块告警）。
+ */
+const MODULES: { key: string; label: string; hint: string }[] = [
+  { key: 'syn_flood', label: 'SYN Flood', hint: 'SYN Cookie / 阈值检测' },
+  { key: 'udp_flood', label: 'UDP Flood', hint: 'UDP 洪水检测' },
+  { key: 'icmp_flood', label: 'ICMP Flood', hint: 'ICMP 洪水检测' },
+  { key: 'rate_limit', label: '速率限制', hint: 'per-IP 令牌桶' },
+  { key: 'l7_scan', label: 'L7 指纹', hint: 'TCP 首包特征' },
+  { key: 'geoip', label: 'GeoIP', hint: '国家/ASN 封禁' },
+  { key: 'conn_track', label: '连接跟踪', hint: '半开连接检测' },
+]
+const MODULE_LABEL: Record<string, string> = Object.fromEntries(MODULES.map((m) => [m.key, m.label]))
 
 /** 确认框：解析 Promise 后再关闭，避免调用方拿不到结果。 */
 function settleConfirm(value: boolean) {
@@ -164,8 +184,11 @@ async function save() {
       // v0.5.5：这里以前只弹 toast，实际没有落库（新增/编辑项目都是假的）。
       const name = form.name.trim()
       if (!name) throw new Error('请输入项目名称')
-      const targets = form.target.split(',').map((s) => s.trim()).filter(Boolean)
-      if (!targets.length) throw new Error('至少填写一个目标 IP / CIDR')
+      // 支持逗号 / 空格 / 换行混排，粘贴多行 IP 列表也能直接识别
+      const targets = form.allTargets
+        ? []
+        : form.target.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
+      if (!form.allTargets && !targets.length) throw new Error('至少填写一个目标 IP / CIDR，或勾选「所有目标」')
       const port = Number(String(form.port || form.dport || '').trim() || 0)
       const next = {
         name,
@@ -253,15 +276,43 @@ function toggleModule(m: string) {
           <select v-model="form.protocol" class="select"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option></select>
         </div>
       </div>
-      <div class="field"><label class="field-label">目标端口</label><input v-model="form.port" class="input mono" placeholder="80,443 或 *" /></div>
-      <div class="field"><label class="field-label">目标 IP / CIDR（逗号分隔，IPv4 最小 /24）</label><input v-model="form.target" class="input mono" placeholder="172.23.83.42/32" /></div>
+      <div class="field">
+        <label class="field-label">目标端口</label>
+        <input v-model="form.port" class="input mono" placeholder="443，或 * 表示所有端口" />
+      </div>
+      <div class="field">
+        <label class="field-label" style="display: flex; align-items: center; gap: 8px">
+          <span>目标 IP / CIDR</span>
+          <span style="margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2)">
+            <input v-model="form.allTargets" type="checkbox" style="width: 13px; height: 13px" />
+            所有目标（不填即对全部入站地址生效）
+          </span>
+        </label>
+        <input
+          v-model="form.target"
+          class="input mono"
+          :disabled="form.allTargets"
+          :placeholder="form.allTargets ? '已选择所有目标' : '10.0.0.2、172.16.0.0/24（可逗号/空格/换行分隔）'"
+        />
+        <div class="field-hint">
+          IPv4，最小 /24；一个 /24 会展开成 256 条数据面规则（总容量 8192）。
+          留空或勾选「所有目标」时只按端口匹配，优先级低于精确 IP 的项目。
+        </div>
+      </div>
       <div class="field"><label class="field-label">动作</label>
         <select v-model="form.actionMode" class="select"><option value="defend">DEFEND（按模块编排）</option><option value="pass">PASS</option><option value="drop">DROP</option></select>
       </div>
       <div class="field">
         <label class="field-label">启用模块</label>
         <div class="row" style="flex-wrap: wrap; gap: 6px">
-          <button v-for="m in MODULES" :key="m" class="btn btn-sm" :class="{ 'btn-primary': form.modules.includes(m) }" @click="toggleModule(m)">{{ m }}</button>
+          <button
+            v-for="m in MODULES"
+            :key="m.key"
+            class="btn btn-sm"
+            :class="{ 'btn-primary': form.modules.includes(m.key) }"
+            :title="m.hint"
+            @click="toggleModule(m.key)"
+          >{{ m.label }}</button>
         </div>
       </div>
       <div class="field"><label class="field-label">说明</label><input v-model="form.description" class="input" /></div>

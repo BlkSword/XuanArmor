@@ -183,18 +183,58 @@ pub(crate) fn init_protection_projects_map(
                 "tcp_reset" => Some(project_modules::TCP_RESET),
                 "port_acl" => Some(project_modules::PORT_ACL),
                 "conn_track" => Some(project_modules::CONN_TRACK),
+                // 兼容旧前端/旧配置：syn_proxy 实际指 SYN Flood 模块
+                "syn_proxy" => Some(project_modules::SYN_FLOOD),
                 _ => None,
             };
-            if let Some(b) = bit {
-                flags |= b;
+            match bit {
+                Some(b) => flags |= b,
+                None => {
+                    // 此前静默忽略，"勾了模块却不生效"很难发现。
+                    warn!(
+                        "protection project '{}': unknown module '{}' ignored (valid: syn_flood/udp_flood/icmp_flood/rate_limit/l7_scan/geoip/conn_track)",
+                        proj.name, m
+                    );
+                }
             }
         }
 
+        // v0.5.8：「所有目标」项目 —— target_ips 为空，或显式写成 "*" / "any"。
+        // 数据面用 addr=0 作为通配键（优先级低于任何精确目标）。
+        let wildcard = proj.target_ips.is_empty()
+            || proj
+                .target_ips
+                .iter()
+                .any(|t| matches!(t.trim(), "*" | "any" | "0.0.0.0/0"));
+        if wildcard {
+            if entries.len() + 1 > MAX_ENTRIES {
+                anyhow::bail!(
+                    "protection projects exceed PROJECT_POLICY map capacity ({} entries)",
+                    MAX_ENTRIES
+                );
+            }
+            entries.push((
+                ProjectPolicyKey {
+                    addr: 0,
+                    // 与精确分支一致：key 里的端口必须是网络字节序，
+                    // 否则数据面用 dport.to_be() 查找永远匹配不上。
+                    dport: dport.to_be(),
+                    protocol,
+                    padding: 0,
+                },
+                ProjectPolicy {
+                    action,
+                    flags,
+                    padding: [0; 5],
+                },
+            ));
+        }
+
         for ip in &proj.target_ips {
-            let (key, prefix) = if let Ok(k) = crate::ip::parse_ip(ip) {
+            let (key, prefix) = if let Ok(k) = crate::ip::parse_ip(ip.as_str()) {
                 (k, 32u32)
             } else {
-                crate::ip::parse_cidr(ip).with_context(|| {
+                crate::ip::parse_cidr(ip.as_str()).with_context(|| {
                     format!("protection_projects[{}]: invalid target '{}'", i, ip)
                 })?
             };
@@ -250,6 +290,7 @@ pub(crate) fn init_protection_projects_map(
         let _ = map.remove(&key);
     }
     let total = entries.len();
+    let wildcard_entries = entries.iter().filter(|(k, _)| k.addr == 0).count();
     for (key, policy) in entries {
         map.insert(key, policy, 0)?;
     }
@@ -269,6 +310,8 @@ pub(crate) fn init_protection_projects_map(
         .try_into()?;
     if let Ok(mut cfg) = config_array.get(&0, 0) {
         cfg.project_enabled = u8::from(total > 0);
+        // 「所有目标」项目存在时数据面才多查两档通配键（v0.5.8）
+        cfg.project_wildcard = u8::from(wildcard_entries > 0);
         let _ = config_array.set(0, cfg, 0);
     }
 

@@ -1259,14 +1259,18 @@ pub fn validate_protection_projects_list(projects: &[ProtectionProject]) -> anyh
                 );
             }
         }
-        if proj.target_ips.is_empty() {
-            anyhow::bail!(
-                "protection_projects[{}]: target_ips cannot be empty (data plane matches exact IPv4 only)",
-                i
-            );
-        }
-        let mut has_ipv4_target = false;
+        // v0.5.8：target_ips 允许为空 —— 表示「所有目标」（数据面用 addr=0 通配键匹配）。
+        // 显式写 "*" / "any" / "0.0.0.0/0" 等价于空。
+        let wildcard_target = proj.target_ips.is_empty()
+            || proj
+                .target_ips
+                .iter()
+                .any(|t| matches!(t.trim(), "*" | "any" | "0.0.0.0/0"));
+        let mut has_ipv4_target = wildcard_target;
         for (j, ip) in proj.target_ips.iter().enumerate() {
+            if matches!(ip.trim(), "*" | "any" | "0.0.0.0/0") {
+                continue;
+            }
             // 纯 IP 直接合法；CIDR 支持 /24 及以上网段（数据面按精确 IP 匹配，
             // 控制面展开，过宽网段会撑爆 PROJECT_POLICY map，故拒绝）
             if let Ok(key) = crate::ip::parse_ip(ip) {
@@ -1427,19 +1431,37 @@ mod tests {
         assert_eq!(entry.action, 2);
     }
 
-    #[test]
-    fn test_validate_projects_rejects_empty_targets() {
-        let project = ProtectionProject {
+    fn project_with_targets(targets: Vec<&str>) -> ProtectionProject {
+        ProtectionProject {
             name: "p".to_string(),
             description: String::new(),
             protocol: "tcp".to_string(),
             dport: "80".to_string(),
-            target_ips: Vec::new(),
+            target_ips: targets.into_iter().map(|s| s.to_string()).collect(),
             enabled_modules: Vec::new(),
             action: "defend".to_string(),
             enabled: true,
-        };
-        assert!(validate_protection_projects_list(&[project]).is_err());
+        }
+    }
+
+    /// v0.5.8：空 target_ips 表示「所有目标」，不再拒绝。
+    #[test]
+    fn test_validate_projects_allows_empty_targets_as_wildcard() {
+        assert!(validate_protection_projects_list(&[project_with_targets(vec![])]).is_ok());
+        // 显式通配写法同样合法
+        for wildcard in ["*", "any", "0.0.0.0/0"] {
+            assert!(
+                validate_protection_projects_list(&[project_with_targets(vec![wildcard])]).is_ok(),
+                "wildcard {wildcard} should be accepted"
+            );
+        }
+    }
+
+    /// 仍然拒绝非法目标与过宽网段。
+    #[test]
+    fn test_validate_projects_rejects_invalid_targets() {
+        assert!(validate_protection_projects_list(&[project_with_targets(vec!["not-an-ip"])]).is_err());
+        assert!(validate_protection_projects_list(&[project_with_targets(vec!["10.0.0.0/8"])]).is_err());
     }
 
     #[test]
