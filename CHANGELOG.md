@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — 安全审计修复（C-1 / H-1 / M-1 / M-2 / M-3）
+
+> 来源：2026-12-03 全量安全测评（代码审计 + 测试机实证 PoC）。
+
+### 安全
+
+- **C-1 反向代理部署下完全绕过认证**：回环免认证豁免原本只看"对端是否 127.0.0.1 + 有无代理头"。
+  nginx 默认不设置 `X-Forwarded-For`，于是所有外网访客在守护进程看来都来自本机 → 无需任何凭据即 admin。
+  现在额外要求 **Host 头也是回环地址**（真实 CLI 访问 `127.0.0.1:8720`，反代保留原 Host），
+  并新增 `trust_loopback` 配置项（默认 true，可设 false 完全关闭豁免），启动时对非回环监听打印告警。
+  实证：`Host: console.example.com` 无 token → 由 200 变为 **401**；`Host: 127.0.0.1` 仍 200（CLI 不受影响）。
+- **H-1 operator 可提权为 admin 并顶掉管理员**：`POST /api/auth/reset-token` 无角色校验，
+  任意已认证写角色（含 operator）调用即可拿到新 admin token，并把真管理员踢下线（同时写回 config.toml）。
+  现要求 **admin 角色**，审计记录真实 actor 与角色。
+- **M-1 `/api/policy/apply` 接受 `api_tokens`**：持 `policy` 作用域的 operator 可下发认证 Token。
+  当前运行时不会重载认证表（未被利用），但属于提权地雷；现仅 admin 可提交，否则 403。
+- **M-2 operator 可远程关闭防护**：`PATCH /api/config` 无角色限制，operator 能把 SYN Proxy / GeoIP /
+  全局限速等模块关掉。现在凡"削弱类"改动（关闭模块、放宽阈值超过 20000、改 soft/pass）仅 admin 可提交；
+  审计 actor 从写死的 `api` 改为真实 `api:<token 名称>`。
+- **M-3 登录/API 限流可被伪造 XFF 绕过**：限流键取自 `X-Forwarded-For`，攻击者每次换一个值即可无限尝试
+  （实证：换 XFF 连续 7 次失败从不锁定）。现在登录采用**双层限流**——客户端层（直连用真实 IP，
+  反代用 XFF）严格 5 次锁定，另加对端 socket IP 兜底（30 次/5 分钟），伪造 XFF 也无法无限爆破；
+  API 限流改用真实连接地址。
+- **Token 长度 12 → 16 位（48 → 64 bit）**：配合上述限流修复，提升爆破余量，仍可手工输入。
+
+
 ## 0.5.7 — 轮询成本优化（增量时序 + 自适应频率）
 
 ### 变更

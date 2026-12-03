@@ -116,6 +116,8 @@ pub struct WebState {
     pub auditor: Auditor,
     pub auth: AuthState,
     pub login_limiter: Arc<LoginLimiter>,
+    /// 对端 IP 兜底限流（防伪造 XFF 绕过客户端层锁定）
+    pub login_limiter_peer: Arc<LoginLimiter>,
     pub packet_log: Arc<PacketLog>,
     pub map_infos: Arc<Vec<MapInfo>>,
     /// 告警通知（SMTP 邮件，配置保存在 notify.json，可运行时修改）
@@ -151,6 +153,11 @@ pub async fn run(
         auditor,
         auth,
         login_limiter: Arc::new(LoginLimiter::new()),
+        // 对端兜底：阈值放宽到 30 次 / 5 分钟锁定，只拦真正的爆破。
+        login_limiter_peer: Arc::new(LoginLimiter::with_limits(
+            30,
+            std::time::Duration::from_secs(300),
+        )),
         packet_log,
         map_infos,
         notify,
@@ -319,11 +326,13 @@ async fn auth_middleware(
 async fn api_rate_limit(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     State(state): State<Arc<WebState>>,
-    headers: axum::http::HeaderMap,
     request: Request,
     next: Next,
 ) -> Response {
-    let ip = login_client_ip(addr, &headers);
+    // 安全审计 M-3：API 限流按**真实连接地址**记账。
+    // 此前用可能被伪造的 X-Forwarded-For，攻击者换个头就绕过限流。
+    // 反代部署下所有客户端共用一个对端 IP，属于可接受的粗粒度限速（本就是为了抗压测）。
+    let ip = addr.ip();
     if !state.api_limiter.check(ip) {
         tracing::warn!(%ip, path = %request.uri().path(), "api rate limit exceeded");
         return (
@@ -410,10 +419,21 @@ async fn login_api_handler(
     headers: axum::http::HeaderMap,
     Json(req): Json<LoginReq>,
 ) -> Response {
-    let ip = login_client_ip(addr, &headers);
-    if let Err(msg) = state.login_limiter.check(ip) {
+    // 安全审计 M-3：登录限流改为**双层**。
+    // - 客户端层：直连时就是真实 IP；反代部署下取 XFF（否则所有访客共用一个键，
+    //   一个攻击者 5 次失败就能把整个控制台锁死 —— 这是旧实现两难的根源）。
+    // - 对端层：用真实 socket 地址做粗粒度兜底（阈值更大），保证伪造 XFF 也无法
+    //   无限爆破。
+    let peer_ip = addr.ip();
+    let client_ip = login_client_ip(addr, &headers);
+    if let Err(msg) = state.login_limiter_peer.check(peer_ip) {
         return api_err_response(StatusCode::TOO_MANY_REQUESTS, msg);
     }
+    if let Err(msg) = state.login_limiter.check(client_ip) {
+        state.login_limiter_peer.record_failure(peer_ip);
+        return api_err_response(StatusCode::TOO_MANY_REQUESTS, msg);
+    }
+    let ip = client_ip;
 
     if state.auth.verify(&req.token).await {
         state.login_limiter.record_success(ip);
@@ -434,7 +454,8 @@ async fn login_api_handler(
             .unwrap()
             .into_response()
     } else {
-        state.login_limiter.record_failure(ip);
+        state.login_limiter.record_failure(client_ip);
+        state.login_limiter_peer.record_failure(peer_ip);
         state
             .auditor
             .log(
@@ -546,20 +567,30 @@ async fn logout_handler(headers: axum::http::HeaderMap) -> Response {
 
 async fn reset_token_handler(
     State(state): State<Arc<WebState>>,
+    axum::Extension(ctx): axum::Extension<crate::auth::AuthCtx>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    // 安全审计 H-1：此前任何已认证写角色（含 operator）都能重置令牌，
+    // 且响应直接返回新令牌 —— operator 一步即可接管 admin 并把管理员踢下线。
+    if !ctx.role.is_admin() {
+        return api_err_response(
+            StatusCode::FORBIDDEN,
+            "reset-token 需要 admin 角色",
+        );
+    }
     let new_token = state.auth.reset_token().await;
     // 持久化到配置文件，避免服务重启后回退到旧密码。
     if let Err(e) = crate::config::Config::persist_api_token(&state.control.config_path, &new_token)
     {
         tracing::warn!("重置密码后写回配置失败: {e:#}");
     }
+    let prefix: String = new_token.chars().take(8).collect();
     state
         .auditor
         .log(
-            "console",
+            &format!("api:{}", ctx.token_name),
             AuditAction::ResetToken,
-            serde_json::json!({"token_prefix": &new_token[..8]}),
+            serde_json::json!({"token_prefix": prefix, "actor_role": ctx.role.as_str()}),
             None,
         )
         .await;
@@ -748,15 +779,62 @@ fn field_readonly(id: &str, label: &str, value: serde_json::Value) -> serde_json
 
 async fn patch_config_handler(
     State(state): State<Arc<WebState>>,
+    axum::Extension(ctx): axum::Extension<crate::auth::AuthCtx>,
     Json(patch): Json<RuntimeConfigPatch>,
 ) -> Result<&'static str, ApiError> {
+    // 安全审计 M-2：operator 可以写出"关闭防护"的运行时配置（SYN Proxy / GeoIP /
+    // 全局限速…），等于远程拆盾。削弱类改动一律要求 admin。
+    if patch_weakens_protection(&patch) && !ctx.role.is_admin() {
+        return Err(api_err(
+            StatusCode::FORBIDDEN,
+            "关闭防护模块或放宽限速阈值需要 admin 角色".to_string(),
+        ));
+    }
     state
         .control
-        .patch_runtime(patch)
+        .patch_runtime(patch, &format!("api:{}", ctx.token_name))
         .await
         .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok("配置已更新")
 }
+
+/// 该运行时补丁是否**削弱**了防护：关闭任一模块开关、放宽限速阈值、
+/// 或把处置模式改成更宽松的取值。这类改动仅 admin 可提交。
+fn patch_weakens_protection(patch: &RuntimeConfigPatch) -> bool {
+    let disabled = |v: Option<bool>| matches!(v, Some(false));
+    if disabled(patch.rate_limit_enabled)
+        || disabled(patch.syn_proxy_enabled)
+        || disabled(patch.l7_scan_enabled)
+        || disabled(patch.udp_flood_enabled)
+        || disabled(patch.icmp_flood_enabled)
+        || disabled(patch.geoip_enabled)
+        || disabled(patch.tcp_reset_on_drop)
+        || disabled(patch.conn_track_enabled)
+    {
+        return true;
+    }
+    if patch.rate_limit_block_mode.as_deref() == Some("soft") {
+        return true;
+    }
+    if patch.fragment_policy.as_deref() == Some("pass") {
+        return true;
+    }
+    if let Some(rl) = &patch.rate_limit {
+        if rl.threshold > RATE_LIMIT_SAFE_THRESHOLD {
+            return true;
+        }
+    }
+    if let Some(prl) = &patch.port_rate_limit {
+        if prl.threshold > PORT_RATE_SAFE_THRESHOLD {
+            return true;
+        }
+    }
+    false
+}
+
+/// 视为"仍在有效防护"的限速阈值上限（超过它才需要 admin）。
+const RATE_LIMIT_SAFE_THRESHOLD: u64 = 20_000;
+const PORT_RATE_SAFE_THRESHOLD: u64 = 20_000;
 
 async fn reload_config_handler(
     State(state): State<Arc<WebState>>,

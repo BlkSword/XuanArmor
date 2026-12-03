@@ -416,6 +416,15 @@ async fn policy_apply_handler(
             "请求未包含任何策略字段",
         );
     }
+    // 安全审计 M-1：api_tokens 属于认证面，绝不能由持 policy 作用域的 operator 下发。
+    // 当前运行时不会重载认证表（所以未被利用），但保留该字段本身是提权地雷。
+    if req.api_tokens.is_some() && !ctx.role.is_admin() {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "下发 api_tokens 需要 admin 角色",
+        );
+    }
     // 幂等重放
     if let Some((status, body)) = idempotency_lookup(&state, &headers) {
         let mut resp = (

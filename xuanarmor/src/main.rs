@@ -599,12 +599,30 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
     let token_file = std::path::Path::new(&config.store_path)
         .parent()
         .map(|dir| dir.join("api_tokens.json"));
+    let trust_loopback = config.trust_loopback.unwrap_or(true);
     let auth = AuthState::from_config(
         api_token,
         config.readonly_token.clone(),
         &config.api_tokens,
         token_file,
-    );
+    )
+    .with_loopback_trust(trust_loopback);
+    if trust_loopback {
+        // C-1：控制台若监听在非回环地址，且前面还有反向代理没设 X-Forwarded-For，
+        // 反代来的请求会被当作本机管理员。这里显式提示，避免"看起来有认证其实没有"。
+        let bind = config
+            .web_bind
+            .clone()
+            .unwrap_or_else(|| format!("0.0.0.0:{}", config.web_port));
+        let loopback_bind = bind.starts_with("127.")
+            || bind.starts_with("localhost")
+            || bind.starts_with("[::1]");
+        if !loopback_bind {
+            warn!(
+                "控制台监听在 {bind} 且启用了回环免认证豁免（trust_loopback=true）。                 如果前面有反向代理，请确保设置 X-Forwarded-For/X-Real-IP，                 或把配置里的 trust_loopback 设为 false。"
+            );
+        }
+    }
 
     // 控制面：封装所有 eBPF Map 操作，供 Web / CLI / SIGHUP 使用
     let control = Arc::new(

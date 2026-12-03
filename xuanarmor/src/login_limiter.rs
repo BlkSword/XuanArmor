@@ -19,14 +19,37 @@ struct AttemptEntry {
 }
 
 /// 登录接口暴力破解防护：按源 IP 统计失败次数并临时锁定。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct LoginLimiter {
     inner: Mutex<HashMap<IpAddr, AttemptEntry>>,
+    /// 该实例的失败阈值/锁定窗口（默认 5 次 / 5 分钟）。
+    max_attempts: usize,
+    lockout: Duration,
+}
+
+impl Default for LoginLimiter {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(HashMap::new()),
+            max_attempts: MAX_ATTEMPTS,
+            lockout: LOCKOUT,
+        }
+    }
 }
 
 impl LoginLimiter {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 自定义阈值的限流器：用于「反向代理后面的真实对端 IP」这种粗粒度兜底
+    /// （阈值更大，只拦截真正的暴力破解，避免一个攻击者把整个控制台锁死）。
+    pub fn with_limits(max_attempts: usize, lockout: Duration) -> Self {
+        Self {
+            inner: Mutex::new(HashMap::new()),
+            max_attempts,
+            lockout,
+        }
     }
 
     /// 检查该 IP 当前是否允许尝试登录。
@@ -68,8 +91,8 @@ impl LoginLimiter {
         }
 
         // 如果当前失败次数已达上限，立即锁定并拒绝
-        if entry.attempts.len() >= MAX_ATTEMPTS {
-            entry.locked_until = Some(now + LOCKOUT);
+        if entry.attempts.len() >= self.max_attempts.max(1) {
+            entry.locked_until = Some(now + self.lockout);
             return Err("too many failed login attempts, please try again later");
         }
 

@@ -43,7 +43,9 @@ Authorization: Bearer <token>
 | `readonly_token`（顶层配置，可选） | `readonly` | 仅 `GET`/`HEAD`/`OPTIONS`；写方法返回 **403**。 |
 
 - 本机 CLI 来源地址为 `127.0.0.1/::1`，自动跳过 token 校验（视为 `admin`）；
-  但带 `X-Forwarded-For`/`X-Real-IP`/`Forwarded` 头的反向代理请求不享受该豁免。
+  但带 `X-Forwarded-For`/"X-Real-IP"/`Forwarded` 头的反向代理请求不享受该豁免；
+且 v0.5.8 起还要求 `Host` 头本身是回环地址（真实 CLI 访问 127.0.0.1，反向代理保留原 Host），
+两者同时满足才免认证。可用配置 `trust_loopback = false` 完全关闭该豁免。
 - 浏览器登录后由后端下发 `xuanarmor-token` HttpOnly Cookie，Cookie 与 Bearer 等价；
   只读 Token 不能用于 `POST /api/auth/login` 登录控制台。
 - 写方法使用只读 Token 时返回：
@@ -65,7 +67,7 @@ Authorization: Bearer <token>
 | `/api/auth/login` | POST | 控制台登录验证（成功后下发 HttpOnly `xuanarmor-token` Cookie） |
 | `/api/auth/check` | GET | 校验当前凭据并返回角色（v0.5.0：JSON） |
 | `/api/auth/logout` | POST | 清除控制台会话 Cookie（v0.4.8） |
-| `/api/auth/reset-token` | POST | 重置访问令牌 |
+| `/api/auth/reset-token` | POST | 重置访问令牌（**仅 admin**；operator/readonly 返回 403） |
 | `/` | GET | Web Dashboard（Vue 3 单文件 SPA，`console/` 构建后嵌入 `xuanarmor/web/app.html`） |
 | `/api/stats` | GET | 运行统计 |
 | `/api/attack-events` | GET | 攻击事件（DROP），**v0.5.4** 服务端分页（`limit`/`offset`/`q`/`protocol`），`timestamp_ns` 为 wall-clock Unix 纳秒 |

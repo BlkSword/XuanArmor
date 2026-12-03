@@ -134,6 +134,13 @@ pub struct AuthState {
     entries: Arc<RwLock<Vec<TokenEntry>>>,
     /// 运行时 Token 的持久化文件（JSON，0600）；None 表示不持久化。
     token_file: Option<std::path::PathBuf>,
+    /// 是否信任「来自回环地址、Host 也是回环、且不带反代头」的请求为管理员。
+    ///
+    /// 安全审计 C-1：该豁免用于本机 CLI/控制台免 Token。但如果前面挂了反向代理
+    /// 而没有设置 X-Forwarded-For，所有外网访客在守护进程看来都来自 127.0.0.1，
+    /// 等于完全绕过认证。现在除了该开关，还要求 Host 头本身是回环地址
+    /// （真实 CLI 访问 127.0.0.1:8720，nginx 默认保留原始 Host），两者同时满足才放行。
+    trust_loopback: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,7 +242,14 @@ impl AuthState {
         Self {
             entries: Arc::new(RwLock::new(entries)),
             token_file,
+            trust_loopback: true,
         }
+    }
+
+    /// 关闭/开启回环免认证豁免（C-1 加固）。
+    pub fn with_loopback_trust(mut self, trust: bool) -> Self {
+        self.trust_loopback = trust;
+        self
     }
 
     /// 返回凭据对应身份；未匹配返回 None。
@@ -396,10 +410,10 @@ async fn persist_runtime_tokens(
 
 /// 控制台 Token 长度（十六进制字符数）。
 ///
-/// v0.5.4 起从 64 位缩短到 12 位：便于人工抄录/输入，熵为 48 bit
-/// （约 2.8e14 组合）。配合登录限流（5 次失败锁定 5 分钟）与
-/// 仅本机/内网暴露的控制台，暴力枚举不可行。
-pub const TOKEN_LEN: usize = 12;
+/// v0.5.4 起从 64 位缩短便于人工抄录；v0.5.8 起从 12 位（48 bit）提到 16 位（64 bit）：
+/// 修复审计发现的"登录限流按可伪造的 X-Forwarded-For 记账"后，限流虽已按真实连接 IP
+/// 计，但 48 bit 在分布式暴力破解下余量偏低，16 位仍是可手工输入的短串。
+pub const TOKEN_LEN: usize = 16;
 
 /// 生成随机 Token（`TOKEN_LEN` 位十六进制）。
 pub fn generate_token() -> String {
@@ -409,6 +423,39 @@ pub fn generate_token() -> String {
     }
     out.truncate(TOKEN_LEN);
     out
+}
+
+/// Host 头是否指向回环地址（127.0.0.0/8、localhost、[::1]）。
+///
+/// 用于收窄「本机免 Token」豁免：真实 CLI 请求 127.0.0.1:8720（Host 为回环），
+/// 而经反向代理转发的外网请求 Host 是真实域名，不再被当作本机。
+pub fn host_is_loopback(headers: &axum::http::HeaderMap) -> bool {
+    let Some(host) = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let host = host.trim();
+    // 带端口时剥离端口；IPv6 形如 [::1]:8720
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((inner, _)) => inner,
+            None => return false,
+        }
+    } else {
+        match host.rsplit_once(':') {
+            Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
+            _ => host,
+        }
+    };
+    if name.eq_ignore_ascii_case("localhost") || name == "::1" {
+        return true;
+    }
+    match name.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback(),
+        Err(_) => false,
+    }
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -427,7 +474,11 @@ pub async fn auth_middleware(
     let proxy_headers_present = request.headers().contains_key("x-forwarded-for")
         || request.headers().contains_key("x-real-ip")
         || request.headers().contains_key("forwarded");
-    if addr.ip().is_loopback() && !proxy_headers_present {
+    // C-1：回环豁免必须同时满足「配置允许 + Host 是回环」。反向代理通常保留原始 Host，
+    // 因此外网经 nginx 进来的请求不会被误判为本机 CLI。
+    let loopback_trusted =
+        state.trust_loopback && !proxy_headers_present && host_is_loopback(request.headers());
+    if addr.ip().is_loopback() && loopback_trusted {
         request.extensions_mut().insert(AuthCtx::loopback());
         request.extensions_mut().insert(Role::Admin);
         return next.run(request).await;

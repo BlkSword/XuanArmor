@@ -87,6 +87,11 @@ pub struct Config {
     pub web_port: u16,
     #[serde(default)]
     pub web_bind: Option<String>,
+    /// 是否信任「来自回环地址、Host 也是回环、且不带反代头」的请求为管理员（默认 true）。
+    ///
+    /// 关闭后，即使本机 CLI 也必须携带 Token（适合控制台只经反向代理暴露的部署）。
+    #[serde(default)]
+    pub trust_loopback: Option<bool>,
     #[serde(default)]
     pub api_token: Option<String>,
     /// 只读 Token（v0.5.0）：仅允许 GET/HEAD，适合监控系统 / 只读大屏。

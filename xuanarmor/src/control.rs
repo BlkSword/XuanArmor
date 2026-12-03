@@ -551,7 +551,7 @@ impl ControlState {
     }
 
     /// 热更新部分运行时开关与速率限制参数。
-    pub async fn patch_runtime(&self, patch: RuntimeConfigPatch) -> anyhow::Result<()> {
+    pub async fn patch_runtime(&self, patch: RuntimeConfigPatch, actor: &str) -> anyhow::Result<()> {
         let mut snapshot = self.runtime.read().await.clone();
         // 部分字段下发（如仅传 enabled）时，零值字段视为"未提供"，沿用当前值后再校验，
         // 避免被 validate_runtime_patch 以 threshold=0 拒绝（v0.5.2 纠偏）。
@@ -727,8 +727,9 @@ impl ControlState {
 
         *self.runtime.write().await = snapshot;
 
+        // 审计记录真实调用方（此前固定写死 "api"，无法区分 admin 与 operator）。
         self.audit(
-            "api",
+            actor,
             AuditAction::PatchConfig,
             serde_json::json!({ "patch": patch }),
         )

@@ -33,6 +33,9 @@ tcp_reset_on_drop = true
 # nginx/Caddy 等 TLS 反向代理之后，否则 token 会被明文嗅探（进程启动会告警）。
 # 若已由反代终结 TLS，设置环境变量 XUANARMOR_ASSUME_TLS_PROXY=1 可关闭告警。
 web_bind = "0.0.0.0:8720"
+# 是否信任「来自回环地址 + Host 也是回环 + 不带反代头」的请求为管理员（默认 true）。
+# 安全建议：控制台经反向代理暴露时设为 false，或至少确保代理设置 X-Forwarded-For。
+# trust_loopback = true
 
 # API 访问 Token。
 # 未设置时进程启动会生成随机 Token（日志只打印前缀），外部请求仍必须携带 Bearer Token；
