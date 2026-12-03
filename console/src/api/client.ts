@@ -696,6 +696,7 @@ export const api = {
       mockBlocks = [{ ip, reason: '手动封禁', origin: 'api', created_ns: Date.now() * 1e6, expires_ns: duration_s ? (Date.now() + duration_s * 1000) * 1e6 : 0, hits: 0 }, ...mockBlocks]
       return { ok: true }
     }
+    invalidateReadCache()
     await raw('/api/blacklist', { method: 'POST', body: JSON.stringify({ ip, duration_s }) })
     return { ok: true }
   },
@@ -704,6 +705,7 @@ export const api = {
       mockBlocks = mockBlocks.filter((b) => b.ip !== ip)
       return { ok: true }
     }
+    invalidateReadCache()
     await raw('/api/blacklist', { method: 'DELETE', body: JSON.stringify({ ip }) })
     return { ok: true }
   },
@@ -712,6 +714,7 @@ export const api = {
       mockWhitelist = [...mockWhitelist, { cidr, note: '手动添加' }]
       return { ok: true }
     }
+    invalidateReadCache()
     await raw('/api/whitelist', { method: 'POST', body: JSON.stringify({ cidr }) })
     return { ok: true }
   },
@@ -720,21 +723,25 @@ export const api = {
       mockWhitelist = mockWhitelist.filter((w) => w.cidr !== cidr)
       return { ok: true }
     }
+    invalidateReadCache()
     await raw('/api/whitelist', { method: 'DELETE', body: JSON.stringify({ cidr }) })
     return { ok: true }
   },
   async savePortAcl(items: PortAclEntry[]) {
     if (state.mode === 'mock') { mockAcl = items; return { ok: true } }
+    invalidateReadCache()
     await raw('/api/port-acl', { method: 'POST', body: JSON.stringify({ items }) })
     return { ok: true }
   },
   async saveL7(patterns: L7Pattern[]) {
     if (state.mode === 'mock') { mockL7 = patterns; return { ok: true } }
+    invalidateReadCache()
     await raw('/api/l7-patterns', { method: 'POST', body: JSON.stringify({ patterns }) })
     return { ok: true }
   },
   async saveProjects(projects: ProtectionProject[]) {
     if (state.mode === 'mock') { mockProjects = projects; return { ok: true } }
+    invalidateReadCache()
     await raw('/api/protection-projects', { method: 'POST', body: JSON.stringify({ projects }) })
     return { ok: true }
   },
@@ -834,6 +841,7 @@ export const api = {
     return raw<CreatedToken>('/api/tokens', { method: 'POST', body: JSON.stringify({ name, role, scopes }) })
   },
   async revokeToken(name: string): Promise<void> {
+    invalidateReadCache()
     await raw(`/api/tokens/${encodeURIComponent(name)}`, { method: 'DELETE' })
   },
   /**
@@ -878,6 +886,7 @@ export const api = {
     }
   },
   async saveNotify(config: Record<string, unknown>): Promise<{ ok: boolean }> {
+    invalidateReadCache()
     await raw('/api/notify', { method: 'PUT', body: JSON.stringify(config) })
     return { ok: true }
   },

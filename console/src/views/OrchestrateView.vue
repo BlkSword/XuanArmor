@@ -74,6 +74,9 @@ async function loadProjects() {
 }
 async function saveProjects() {
   await api.saveProjects(projects.value)
+  // 保存后立刻以服务端为准重新拉一次：此前依赖 5s 读缓存过期，
+  // 表现为"新增项目后必须手动刷新页面才看得到"。
+  await loadProjects()
   toast('防护项目已保存', projects.value.length + ' 个项目', 'ok')
 }
 async function toggleProject(p: ProtectionProject, v: boolean) {
