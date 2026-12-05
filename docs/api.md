@@ -68,6 +68,7 @@ Authorization: Bearer <token>
 | `/api/auth/check` | GET | 校验当前凭据并返回角色（v0.5.0：JSON） |
 | `/api/auth/logout` | POST | 清除控制台会话 Cookie（v0.4.8） |
 | `/api/auth/reset-token` | POST | 重置访问令牌（**仅 admin**；operator/readonly 返回 403） |
+| `/api/ip-groups` | GET/POST | 命名 IP 组：名单与防护项目目标用 `@组名` 引用 |
 | `/` | GET | Web Dashboard（Vue 3 单文件 SPA，`console/` 构建后嵌入 `xuanarmor/web/app.html`） |
 | `/api/stats` | GET | 运行统计 |
 | `/api/attack-events` | GET | 攻击事件（DROP），**v0.5.4** 服务端分页（`limit`/`offset`/`q`/`protocol`），`timestamp_ns` 为 wall-clock Unix 纳秒 |

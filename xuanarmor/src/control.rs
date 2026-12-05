@@ -44,6 +44,8 @@ pub struct ControlState {
     adaptive: Option<Arc<AdaptiveEngine>>,
     /// 最近一次成功应用到数据面的配置（`/api/policy` 与增量下发以其为基准）
     applied_config: RwLock<Option<Config>>,
+    /// 命名 IP 组（v0.5.8）：名单与项目目标用 `@组名` 引用。
+    ip_groups: RwLock<Vec<crate::config::IpGroup>>,
 }
 
 /// 运行时可读快照（用于 Web / CLI 展示）。
@@ -169,6 +171,7 @@ impl ControlState {
             hub_connected: std::sync::atomic::AtomicBool::new(false),
             hub_active_url: std::sync::Mutex::new(String::new()),
             hub_config: config.hub.clone(),
+        ip_groups: tokio::sync::RwLock::new(config.ip_groups.clone()),
             adaptive,
             applied_config: RwLock::new(None),
         };
@@ -180,7 +183,11 @@ impl ControlState {
             init_port_rate_map(&mut guard, config)?;
             init_l7_patterns_map(&mut guard, &config.l7_scan.patterns)?;
             init_port_acl_map(&mut guard, &config.port_acl)?;
-            init_protection_projects_map(&mut guard, &config.protection_projects)?;
+            init_protection_projects_map(
+                &mut guard,
+                &config.protection_projects,
+                &config.ip_groups,
+            )?;
             let mut blacklist = state.blacklist.lock().await;
             let mut whitelist = state.whitelist.lock().await;
             let mut geoip_blocks = state.geoip_blocks.lock().await;
@@ -229,13 +236,24 @@ impl ControlState {
         let mut geoip_blocks = self.geoip_blocks.lock().await;
         let mut geoip_allows = self.geoip_allows.lock().await;
 
+        // IP 组以「redb 里持久化的那份」为权威：配置文件通常不写 [[ip_groups]]，
+        // 若配置里没提供就从运行态继承，避免一次 reload 把控制台建的组清空。
+        let groups = if config.ip_groups.is_empty() {
+            self.ip_groups.read().await.clone()
+        } else {
+            config.ip_groups.clone()
+        };
+        let mut effective = config.clone();
+        effective.ip_groups = groups.clone();
+        *self.ip_groups.write().await = groups.clone();
+
         init_rate_limit_map(&mut guard, config)?;
         init_port_rate_map(&mut guard, config)?;
         init_l7_patterns_map(&mut guard, &config.l7_scan.patterns)?;
         init_port_acl_map(&mut guard, &config.port_acl)?;
-        init_protection_projects_map(&mut guard, &config.protection_projects)?;
-        apply_whitelist_map(&mut guard, config, &mut whitelist).await?;
-        apply_blacklist_map(&mut guard, config, &mut blacklist).await?;
+        init_protection_projects_map(&mut guard, &config.protection_projects, &groups)?;
+        apply_whitelist_map(&mut guard, &effective, &mut whitelist).await?;
+        apply_blacklist_map(&mut guard, &effective, &mut blacklist).await?;
         apply_geoip_map(&mut guard, config, &mut geoip_blocks, &mut geoip_allows).await?;
         // CONFIG 最后写入，避免 geoip_default_action 先翻到 drop、allow 列表尚未重建
         // 导致管理连接被自己切断（见 docs/test-report-2026-10.md 6.1）。
@@ -256,7 +274,7 @@ impl ControlState {
         if let Err(e) = self.load_persisted_rules().await {
             tracing::warn!("failed to reload persisted rules: {}", e);
         }
-        *self.applied_config.write().await = Some(config.clone());
+        *self.applied_config.write().await = Some(effective);
         Ok(())
     }
 
@@ -825,14 +843,92 @@ impl ControlState {
     }
 
     /// 完全替换当前防护项目，更新 eBPF Map、运行时快照与持久化存储。
+    /// 写入命名 IP 组（v0.5.8）：先校验，再落库，再按新组重建依赖它的 map。
+    ///
+    /// 组是"被引用方"，改动后必须重新展开：
+    /// 白名单 / 黑名单 / 防护项目目标都可能有 `@组名`。
+    /// 读取当前 IP 组（控制台展示用）。
+    pub async fn ip_groups(&self) -> Vec<crate::config::IpGroup> {
+        self.ip_groups.read().await.clone()
+    }
+
+    pub async fn set_ip_groups(&self, groups: Vec<crate::config::IpGroup>) -> anyhow::Result<()> {
+        // 名称唯一 + 名称合法（和配置校验保持一致）
+        let mut names = std::collections::HashSet::new();
+        for g in &groups {
+            let name = g.name.trim();
+            if name.is_empty() {
+                anyhow::bail!("IP 组名称不能为空");
+            }
+            if name.contains('@') || name.contains(char::is_whitespace) {
+                anyhow::bail!("IP 组名称不能包含 @ 或空白：{name}");
+            }
+            if !names.insert(name.to_string()) {
+                anyhow::bail!("IP 组名称重复：{name}");
+            }
+            for c in &g.cidrs {
+                if crate::ip::parse_ip(c).is_err() && crate::ip::parse_cidr(c).is_err() {
+                    anyhow::bail!("IP 组 {name} 中的 '{}' 不是合法 IP/CIDR", c);
+                }
+            }
+        }
+
+        if let Some(store) = &self.store {
+            store.save_ip_groups(&groups).await?;
+        }
+        *self.ip_groups.write().await = groups.clone();
+
+        // 重建依赖组的三类 map：先把组的展开结果灌进当前配置快照再应用
+        let mut config = self.current_config().await?;
+        config.ip_groups = groups.clone();
+        {
+            let mut guard = self.ebpf.lock().await;
+            let mut whitelist = self.whitelist.lock().await;
+            let mut blacklist = self.blacklist.lock().await;
+            apply_whitelist_map(&mut guard, &config, &mut whitelist).await?;
+            apply_blacklist_map(&mut guard, &config, &mut blacklist).await?;
+            init_protection_projects_map(
+                &mut guard,
+                &config.protection_projects,
+                &config.ip_groups,
+            )?;
+        }
+        *self.applied_config.write().await = Some(config);
+        self.audit(
+            "api",
+            AuditAction::PatchConfig,
+            serde_json::json!({ "ip_groups": groups }),
+        )
+        .await;
+        info!("ip groups updated: count={}", groups.len());
+        Ok(())
+    }
+
     pub async fn set_protection_projects(
         &self,
         projects: Vec<ProtectionProject>,
     ) -> anyhow::Result<()> {
         crate::config::validate_protection_projects_list(&projects)?;
+        // 目标里的 @组名 必须真实存在，否则规则会静默少写一批地址
+        {
+            let groups = self.ip_groups.read().await;
+            for p in &projects {
+                for t in &p.target_ips {
+                    if let Some(name) = crate::config::group_ref(t) {
+                        if !groups.iter().any(|g| g.name == name) {
+                            anyhow::bail!(
+                                "防护项目 '{}' 引用了不存在的 IP 组：@{name}",
+                                p.name
+                            );
+                        }
+                    }
+                }
+            }
+        }
         {
             let mut guard = self.ebpf.lock().await;
-            init_protection_projects_map(&mut guard, &projects)?;
+            let groups = self.ip_groups.read().await.clone();
+            init_protection_projects_map(&mut guard, &projects, &groups)?;
         }
 
         self.runtime.write().await.protection_projects = projects.clone();
@@ -857,6 +953,15 @@ impl ControlState {
         let Some(store) = &self.store else {
             return Ok(());
         };
+
+        // v0.5.8：先把持久化的 IP 组载入，后面的白名单/项目展开才能解析 @组名。
+        match store.load_ip_groups().await {
+            Ok(groups) if !groups.is_empty() => {
+                *self.ip_groups.write().await = groups;
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("load persisted ip_groups failed: {e:#}"),
+        }
 
         let now_ns = crate::time::monotonic_ns();
         for (key, blocked_until_ns, reason, _first_seen_ns, _origin) in

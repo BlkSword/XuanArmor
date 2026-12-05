@@ -79,6 +79,9 @@ pub struct Config {
     pub port_acl: Vec<PortAclItem>,
     #[serde(default)]
     pub protection_projects: Vec<ProtectionProject>,
+    /// 可复用的命名 IP 组（v0.5.8）。运行时由 redb 载入，控制台可增删改。
+    #[serde(default)]
+    pub ip_groups: Vec<IpGroup>,
     #[serde(default)]
     pub geoip: GeoIpConfig,
     #[serde(default)]
@@ -487,6 +490,41 @@ pub struct PortAclItem {
     pub action: String,
 }
 
+/// 可复用的命名 IP 组（v0.5.8）。
+///
+/// 名单（whitelist/blacklist）与防护项目的 `target_ips` 都可以用 `@组名` 引用，
+/// 应用配置时统一展开成具体 CIDR/IP，避免同一批地址在多处重复维护。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct IpGroup {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// 具体地址：IP 或 CIDR（IPv4/IPv6 均可，展开规则见各消费方）。
+    #[serde(default)]
+    pub cidrs: Vec<String>,
+}
+
+/// 判断一个条目是否是「@组名」引用。
+pub fn group_ref(item: &str) -> Option<&str> {
+    let t = item.trim();
+    t.strip_prefix('@').map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// 把一组条目里的 `@组名` 展开成组内地址；未命中的引用原样保留。
+pub fn expand_group_refs(items: &[String], groups: &[IpGroup]) -> Vec<String> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match group_ref(item) {
+            Some(name) => match groups.iter().find(|g| g.name == name) {
+                Some(g) => out.extend(g.cidrs.iter().cloned()),
+                None => out.push(item.clone()),
+            },
+            None => out.push(item.clone()),
+        }
+    }
+    out
+}
+
 /// 防护项目：按协议 + 端口 + 可选目标 IP 绑定一组防御策略。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProtectionProject {
@@ -866,6 +904,33 @@ impl Config {
             }
         }
 
+        // IP 组校验（v0.5.8）：名称唯一非空、地址可解析。
+        {
+            let mut names = std::collections::HashSet::new();
+            for g in &self.ip_groups {
+                let name = g.name.trim();
+                if name.is_empty() {
+                    anyhow::bail!("[[ip_groups]].name 不能为空");
+                }
+                // 引用语法是 @组名，组名里再出现 @ 会有歧义
+                if name.contains('@') || name.contains(char::is_whitespace) {
+                    anyhow::bail!("[[ip_groups]].name 不能包含 @ 或空白：{name}");
+                }
+                if !names.insert(name.to_string()) {
+                    anyhow::bail!("[[ip_groups]] 名称重复：{name}");
+                }
+                for (j, cidr) in g.cidrs.iter().enumerate() {
+                    if crate::ip::parse_ip(cidr).is_err() && crate::ip::parse_cidr(cidr).is_err() {
+                        anyhow::bail!(
+                            "[[ip_groups]] {name} 的第 {} 项 '{}' 不是合法 IP/CIDR",
+                            j + 1,
+                            cidr
+                        );
+                    }
+                }
+            }
+        }
+
         if self.interface.is_empty() {
             anyhow::bail!("interface cannot be empty");
         }
@@ -901,11 +966,25 @@ impl Config {
             }
         }
 
+        // v0.5.8：白名单/黑名单支持 `@组名` 引用，引用本身不解析地址（在展开时处理），
+        // 但必须指向一个已定义的组，避免拼错组名后"静默不生效"。
         for cidr in &self.whitelist {
+            if let Some(name) = group_ref(cidr) {
+                if !self.ip_groups.iter().any(|g| g.name == name) {
+                    anyhow::bail!("whitelist 引用了不存在的 IP 组：@{name}");
+                }
+                continue;
+            }
             crate::ip::parse_cidr(cidr)
                 .with_context(|| format!("invalid whitelist CIDR: {}", cidr))?;
         }
         for ip in &self.blacklist {
+            if let Some(name) = group_ref(ip) {
+                if !self.ip_groups.iter().any(|g| g.name == name) {
+                    anyhow::bail!("blacklist 引用了不存在的 IP 组：@{name}");
+                }
+                continue;
+            }
             crate::ip::parse_ip_or_cidr(ip)
                 .with_context(|| format!("invalid blacklist IP/CIDR: {}", ip))?;
         }
@@ -1269,6 +1348,12 @@ pub fn validate_protection_projects_list(projects: &[ProtectionProject]) -> anyh
         let mut has_ipv4_target = wildcard_target;
         for (j, ip) in proj.target_ips.iter().enumerate() {
             if matches!(ip.trim(), "*" | "any" | "0.0.0.0/0") {
+                continue;
+            }
+            // v0.5.8：`@组名` 引用在展开时才解析，这里只保证语法上像引用；
+            // 组是否存在由调用方（控制面/API）结合当前组列表校验。
+            if crate::config::group_ref(ip).is_some() {
+                has_ipv4_target = true;
                 continue;
             }
             // 纯 IP 直接合法；CIDR 支持 /24 及以上网段（数据面按精确 IP 匹配，

@@ -144,6 +144,13 @@ export interface L7Pattern {
   mask?: string
 }
 
+/** 命名 IP 组（v0.5.8）：名单/项目目标用 `@组名` 引用。 */
+export interface IpGroup {
+  name: string
+  description: string
+  cidrs: string[]
+}
+
 export interface ProtectionProject {
   name: string
   description: string

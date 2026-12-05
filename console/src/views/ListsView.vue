@@ -6,10 +6,10 @@ import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import { openDrawer, openModal } from '../stores/ui'
-import type { AttackEvent, BlockEntry, ThreatIntelFeed, WhitelistEntry } from '../api/types'
+import type { AttackEvent, BlockEntry, IpGroup, ThreatIntelFeed, WhitelistEntry } from '../api/types'
 import { fmtDuration, fmtInt, fmtTime, reasonLabel } from '../utils/format'
 
-type Tab = 'events' | 'black' | 'white' | 'geo' | 'feeds'
+type Tab = 'events' | 'black' | 'white' | 'groups' | 'geo' | 'feeds'
 const tab = ref<Tab>('events')
 
 /* ── 检测事件（v0.5.8）：与名单同页，看到可疑 IP 就地加黑/加白 ──
@@ -116,6 +116,42 @@ const allChecked = computed(() => blocks.value.length > 0 && blocks.value.every(
 /* ── 白名单 ─────────────────────────────────────────────── */
 const whites = ref<WhitelistEntry[]>([])
 
+/* ── IP 组（v0.5.8）：名单/项目目标用 @组名 引用 ────────── */
+const groups = ref<IpGroup[]>([])
+const groupBusy = ref(false)
+const newGroup = ref({ name: '', description: '', cidrs: '' })
+
+async function loadGroups() {
+  groups.value = await api.ipGroups()
+}
+async function saveGroups(next: IpGroup[], tip: string) {
+  groupBusy.value = true
+  try {
+    await api.saveIpGroups(next)
+    await loadGroups()
+    toast('IP 组已更新', tip, 'ok')
+  } catch (e) {
+    toast('保存失败', String(e), 'danger')
+  } finally {
+    groupBusy.value = false
+  }
+}
+async function addGroup() {
+  const name = newGroup.value.name.trim().replace(/^@/, '')
+  if (!name) return toast('请输入组名', '', 'warn')
+  if (groups.value.some((g) => g.name === name)) return toast('组名已存在', name, 'warn')
+  const cidrs = newGroup.value.cidrs.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
+  if (!cidrs.length) return toast('请填写至少一个 IP/CIDR', '', 'warn')
+  await saveGroups(
+    [...groups.value, { name, description: newGroup.value.description.trim(), cidrs }],
+    name + ' · ' + cidrs.length + ' 条地址',
+  )
+  newGroup.value = { name: '', description: '', cidrs: '' }
+}
+async function removeGroup(name: string) {
+  await saveGroups(groups.value.filter((g) => g.name !== name), '已删除 ' + name)
+}
+
 /* ── 地域与 ASN ─────────────────────────────────────────── */
 const geoEnabled = ref(false)
 const geoDefault = ref<'pass' | 'drop'>('pass')
@@ -190,6 +226,7 @@ onMounted(async () => {
   await loadEvents().catch(() => {})
   scheduleEvents()
   await load()
+  await loadGroups().catch(() => {})
   await loadFeeds().catch(() => {})
   const cfg = await api.config()
   geoEnabled.value = !!cfg.geoip_enabled
@@ -321,6 +358,9 @@ async function reloadGeo() {
         <button class="tab" :class="{ active: tab === 'white' }" @click="tab = 'white'">
           IP 白名单 <span class="nav-badge">{{ whites.length }}</span>
         </button>
+        <button class="tab" :class="{ active: tab === 'groups' }" @click="tab = 'groups'">
+          IP 组 <span class="nav-badge">{{ groups.length }}</span>
+        </button>
         <button class="tab" :class="{ active: tab === 'geo' }" @click="tab = 'geo'">
           地域与 ASN
         </button>
@@ -451,6 +491,41 @@ async function reloadGeo() {
           </table>
         </div>
         <div class="panel-note">白名单优先级最高；误封回滚时优先加白而不是删黑名单。</div>
+      </template>
+
+      <template v-else-if="tab === 'groups'">
+        <div class="quick-add">
+          <input v-model="newGroup.name" class="input" placeholder="组名（如 cdn、办公室出口）" style="width: 200px" @keyup.enter="addGroup" />
+          <input v-model="newGroup.cidrs" class="input mono" placeholder="10.0.0.0/24, 203.0.113.7（逗号/空格/换行分隔）" style="flex: 1" @keyup.enter="addGroup" />
+          <input v-model="newGroup.description" class="input" placeholder="备注（可选）" style="width: 160px" @keyup.enter="addGroup" />
+          <button class="btn btn-primary btn-sm" :disabled="groupBusy" @click="addGroup">添加组</button>
+        </div>
+        <div class="table-wrap">
+          <table class="dt">
+            <thead><tr><th>组名</th><th class="col-num">地址数</th><th>内容</th><th>备注</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="g in groups" :key="g.name">
+                <td class="mono cell-main">@{{ g.name }}</td>
+                <td class="col-num mono">{{ g.cidrs.length }}</td>
+                <td class="mono muted" style="max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                  {{ g.cidrs.slice(0, 6).join(', ') }}{{ g.cidrs.length > 6 ? ' …' : '' }}
+                </td>
+                <td class="muted">{{ g.description || '—' }}</td>
+                <td class="col-actions">
+                  <div class="row-actions">
+                    <button class="btn btn-sm" :disabled="groupBusy" @click="removeGroup(g.name)">删除</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!groups.length">
+                <td colspan="5" class="empty"><div class="title">暂无 IP 组</div>建组后可在黑名单/白名单/防护项目目标里用 <span class="mono">@组名</span> 引用</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-note">
+          引用方式：名单或项目目标里直接写 <span class="mono">@组名</span>，保存时展开成组内全部地址；
+          改组内容会自动重建依赖它的白名单/黑名单/项目规则。
+        </div>
       </template>
 
       <template v-else-if="tab === 'feeds'">

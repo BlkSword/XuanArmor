@@ -15,6 +15,8 @@ const PORT_ACL: TableDefinition<u32, &[u8]> = TableDefinition::new("port_acl");
 const L7_PATTERNS: TableDefinition<u32, &[u8]> = TableDefinition::new("l7_patterns");
 const PROTECTION_PROJECTS: TableDefinition<u32, &[u8]> =
     TableDefinition::new("protection_projects");
+/// v0.5.8：可复用的命名 IP 组（名单与项目目标用 `@组名` 引用）。
+const IP_GROUPS: TableDefinition<u32, &[u8]> = TableDefinition::new("ip_groups");
 const TIMESERIES: TableDefinition<u64, &[u8]> = TableDefinition::new("timeseries");
 /// 小时 rollup（v0.5.6）：key 是 wall-clock 小时起点，value 是 RollupBucket 的 JSON。
 /// 与 TIMESERIES 分表，生命周期不同（10s 点按天清理，小时桶保留 30 天）。
@@ -434,6 +436,41 @@ impl RuleStore {
         tokio::task::spawn_blocking(move || {
             let tx = db.begin_read()?;
             let table = match tx.open_table(PROTECTION_PROJECTS) {
+                Ok(t) => t,
+                Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+                Err(e) => return Err(e.into()),
+            };
+            let value = table.get(&0u32)?;
+            match value {
+                Some(v) => Ok(serde_json::from_slice(v.value())?),
+                None => Ok(Vec::new()),
+            }
+        })
+        .await
+        .context("store task panicked")?
+    }
+
+    pub async fn save_ip_groups(&self, groups: &[crate::config::IpGroup]) -> anyhow::Result<()> {
+        let db = self.db.clone();
+        let value = serde_json::to_vec(groups)?;
+        tokio::task::spawn_blocking(move || {
+            let tx = db.begin_write()?;
+            {
+                let mut table = tx.open_table(IP_GROUPS)?;
+                table.insert(&0u32, value.as_slice())?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .context("store task panicked")?
+    }
+
+    pub async fn load_ip_groups(&self) -> anyhow::Result<Vec<crate::config::IpGroup>> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let tx = db.begin_read()?;
+            let table = match tx.open_table(IP_GROUPS) {
                 Ok(t) => t,
                 Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
                 Err(e) => return Err(e.into()),

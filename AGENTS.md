@@ -361,6 +361,8 @@ sudo bash scripts/benchmark.sh
 - `[port_acl]`：端口/协议级 allow/drop 规则。
 - `[port_rate_limit]`：按目的端口（协议+端口）固定窗口限速，防换源 IP 绕过（v0.4.6，
   **v0.5.0 起默认开启**；覆盖 TCP/UDP/ICMP 与非首片分片，命中计 `port_rate_blocked`）。
+- `[[ip_groups]]`：命名 IP 组（v0.5.8）。名单（whitelist/blacklist）与防护项目 `target_ips` 可用 `@组名` 引用；
+  控制台可增删改，持久化在 redb 的 `ip_groups` 表（配置为空时以 redb 为准）。
 - `[protection_projects]`：防护项目分组（v0.4.6 起 PASS/DROP 数据面生效，DEFEND 按 `enabled_modules` 位图过滤全局防御模块）。
 - `[hub]`：分布式 Hub 同步配置（v0.4.2）。
 - `[packet_log]`：采样包日志（v0.4.2）。

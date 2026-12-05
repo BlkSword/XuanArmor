@@ -226,6 +226,10 @@ pub async fn run(
             get(list_protection_projects_handler).post(set_protection_projects_handler),
         )
         .route(
+            "/api/ip-groups",
+            get(list_ip_groups_handler).post(set_ip_groups_handler),
+        )
+        .route(
             "/api/l7-patterns",
             get(list_l7_patterns_handler).post(set_l7_patterns_handler),
         )
@@ -1446,6 +1450,32 @@ async fn set_protection_projects_handler(
         .await
         .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok("防护项目已更新")
+}
+
+/// 命名 IP 组（v0.5.8）：名单与项目目标用 `@组名` 引用，避免多处重复维护同一批地址。
+async fn list_ip_groups_handler(State(state): State<Arc<WebState>>) -> Json<serde_json::Value> {
+    let groups = state.control.ip_groups().await;
+    Json(serde_json::json!({ "groups": groups }))
+}
+
+#[derive(Deserialize)]
+struct SetIpGroupsReq {
+    groups: Vec<crate::config::IpGroup>,
+}
+
+async fn set_ip_groups_handler(
+    State(state): State<Arc<WebState>>,
+    Json(req): Json<SetIpGroupsReq>,
+) -> Result<&'static str, ApiError> {
+    if req.groups.len() > 256 {
+        return Err(api_err(StatusCode::BAD_REQUEST, "too many ip groups (max 256)"));
+    }
+    state
+        .control
+        .set_ip_groups(req.groups)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok("IP 组已更新")
 }
 
 async fn list_l7_patterns_handler(State(state): State<Arc<WebState>>) -> Json<serde_json::Value> {

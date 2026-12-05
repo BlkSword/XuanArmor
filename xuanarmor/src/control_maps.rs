@@ -128,6 +128,7 @@ pub(crate) fn init_port_acl_map(ebpf: &mut Ebpf, items: &[PortAclItem]) -> anyho
 pub(crate) fn init_protection_projects_map(
     ebpf: &mut Ebpf,
     projects: &[ProtectionProject],
+    groups: &[crate::config::IpGroup],
 ) -> anyhow::Result<()> {
     const MAX_ENTRIES: usize = 8192;
 
@@ -199,11 +200,12 @@ pub(crate) fn init_protection_projects_map(
             }
         }
 
+        // v0.5.8：目标里的 `@组名` 先展开成组内地址（与名单共用同一套 IP 组）
+        let proj_targets = crate::config::expand_group_refs(&proj.target_ips, groups);
         // v0.5.8：「所有目标」项目 —— target_ips 为空，或显式写成 "*" / "any"。
         // 数据面用 addr=0 作为通配键（优先级低于任何精确目标）。
-        let wildcard = proj.target_ips.is_empty()
-            || proj
-                .target_ips
+        let wildcard = proj_targets.is_empty()
+            || proj_targets
                 .iter()
                 .any(|t| matches!(t.trim(), "*" | "any" | "0.0.0.0/0"));
         if wildcard {
@@ -230,7 +232,7 @@ pub(crate) fn init_protection_projects_map(
             ));
         }
 
-        for ip in &proj.target_ips {
+        for ip in &proj_targets {
             let (key, prefix) = if let Ok(k) = crate::ip::parse_ip(ip.as_str()) {
                 (k, 32u32)
             } else {
@@ -323,8 +325,9 @@ pub(crate) async fn apply_whitelist_map(
     config: &Config,
     current: &mut Vec<(IpKey, u32)>,
 ) -> anyhow::Result<()> {
-    let new: HashSet<(IpKey, u32)> = config
-        .whitelist
+    // v0.5.8：展开 `@组名` 引用（白名单里写 @cdn 等价于把该组的所有 CIDR 加进来）
+    let expanded = crate::config::expand_group_refs(&config.whitelist, &config.ip_groups);
+    let new: HashSet<(IpKey, u32)> = expanded
         .iter()
         .map(|s| parse_cidr(s))
         .collect::<anyhow::Result<Vec<_>>>()?
@@ -407,8 +410,9 @@ pub(crate) async fn apply_blacklist_map(
         .context("BLACKLIST map not found")?
         .try_into()?;
 
-    let new: HashSet<IpKey> = config
-        .blacklist
+    // v0.5.8：展开 `@组名` 引用
+    let expanded = crate::config::expand_group_refs(&config.blacklist, &config.ip_groups);
+    let new: HashSet<IpKey> = expanded
         .iter()
         .map(|s| parse_ip_or_cidr(s))
         .collect::<anyhow::Result<Vec<_>>>()?

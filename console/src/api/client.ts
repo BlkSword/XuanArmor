@@ -1,7 +1,7 @@
 import * as mock from './mock'
 import type {
   AttackEvent, AttackEventPage, AuditEntry, AuditVerifyReport, BlockEntry, ConfigSnapshot, CreatedToken,
-  HubNode, HubStatus, IpDetail, L7Pattern, MapUsage, ModuleState, NotifyConfig, NotifyDelivery, PacketPage,
+  HubNode, HubStatus, IpDetail, IpGroup, L7Pattern, MapUsage, ModuleState, NotifyConfig, NotifyDelivery, PacketPage,
   PacketSample, PageResult, PortAclEntry, ProtectionProject, RawObject, Role, SeriesPoint, Stats,
   ThreatIntelFeed, TokenInfo,
   TokenListResponse, VersionInfo, WhitelistEntry,
@@ -662,6 +662,23 @@ export const api = {
     const r = await fetchOrNull<unknown>('/api/l7-patterns')
     const list = Array.isArray(r) ? r : asList(asRaw(r).patterns)
     return list.map(asRaw).map((p) => ({ pattern: str(p.pattern), mask: p.mask ? str(p.mask) : undefined }))
+  },
+  /** 命名 IP 组（v0.5.8）：名单与项目目标可用 `@组名` 引用。 */
+  async ipGroups(): Promise<IpGroup[]> {
+    if (state.mode === 'mock') return []
+    const r = await fetchOrNull<unknown>('/api/ip-groups')
+    const list = Array.isArray(r) ? r : asList(asRaw(r).groups)
+    return list.map(asRaw).map((g) => ({
+      name: str(g.name),
+      description: str(g.description),
+      cidrs: asList(g.cidrs).map(String),
+    }))
+  },
+  async saveIpGroups(groups: IpGroup[]) {
+    if (state.mode === 'mock') return { ok: true }
+    invalidateReadCache()
+    await raw('/api/ip-groups', { method: 'POST', body: JSON.stringify({ groups }) })
+    return { ok: true }
   },
   async projects(): Promise<ProtectionProject[]> {
     if (state.mode === 'mock') return mock.projects.map((p) => ({ ...p }))
