@@ -24,7 +24,8 @@ let eventTimer: number | undefined
 async function loadEvents() {
   eventsLoading.value = true
   try {
-    const page = await api.attackEvents({ limit: 50 })
+    // 服务端按「源 + 规则」聚合：覆盖整个 1000 条窗口，而不是只聚合当前页 50 条
+    const page = await api.attackEvents({ limit: 200, aggregate: true })
     events.value = page.items
     eventTotal.value = page.total
   } catch (e) {
@@ -43,42 +44,6 @@ function scheduleEvents() {
   }, 5000)
 }
 watch(eventAuto, () => scheduleEvents())
-/**
- * 检测事件按源 IP 聚合（仿雷池"检测事件"）：同源多次命中合并成一行，
- * 显示命中次数/最近时间/命中规则，避免刷屏。
- */
-interface EventGroup {
-  ip: string
-  hits: number
-  last_ns: number
-  rules: string
-  ports: string
-  sample: AttackEvent
-}
-const eventGroups = computed<EventGroup[]>(() => {
-  const map = new Map<string, EventGroup>()
-  for (const e of events.value) {
-    const g = map.get(e.src_ip)
-    if (!g) {
-      map.set(e.src_ip, {
-        ip: e.src_ip,
-        hits: 1,
-        last_ns: e.timestamp_ns,
-        rules: e.rule,
-        ports: String(e.dst_port),
-        sample: e,
-      })
-      continue
-    }
-    g.hits += 1
-    if (e.timestamp_ns > g.last_ns) g.last_ns = e.timestamp_ns
-    if (!g.rules.includes(e.rule)) g.rules = g.rules + ' / ' + e.rule
-    const p = String(e.dst_port)
-    if (!g.ports.split(',').includes(p) && g.ports.split(',').length < 4) g.ports = g.ports + ',' + p
-  }
-  return [...map.values()].sort((a, b) => b.last_ns - a.last_ns)
-})
-
 async function blockFromEvent(e: AttackEvent, hours = 1) {
   try {
     await api.block(e.src_ip, hours * 3600)
@@ -371,7 +336,7 @@ async function reloadGeo() {
 
       <template v-if="tab === 'events'">
         <div class="toolbar">
-          <span class="muted">{{ eventGroups.length }} 个来源 · 共 {{ events.length }} 次命中（窗口内最多 1000 条，按源地址聚合）</span>
+          <span class="muted">{{ events.length }} 个来源 · 共 {{ eventTotal }} 组（窗口 1000 条，按 源地址+规则 聚合）</span>
           <div class="spacer"></div>
           <label class="row" style="gap: 6px; font-size: 12px">
             <ToggleSwitch :model-value="eventAuto" @update:model-value="(v: boolean) => (eventAuto = v)" />
@@ -385,25 +350,31 @@ async function reloadGeo() {
           <table class="dt">
             <thead><tr><th>源地址</th><th class="col-num">命中</th><th>最近时间</th><th>命中规则</th><th>目的端口</th><th class="col-actions">处理</th></tr></thead>
             <tbody>
-              <tr v-for="g in eventGroups" :key="g.ip">
-                <td><IpLink :ip="g.ip" /></td>
-                <td class="col-num mono">{{ g.hits }}</td>
-                <td class="mono muted">{{ fmtTime(g.last_ns) }}</td>
-                <td>{{ g.rules }}</td>
-                <td class="mono muted">:{{ g.ports }}</td>
+              <tr v-for="e in events" :key="e.id">
+                <td><IpLink :ip="e.src_ip" /></td>
+                <td class="col-num mono"><b>{{ e.hits || 1 }}</b></td>
+                <td class="mono muted">
+                  {{ fmtTime(e.timestamp_ns) }}
+                  <div v-if="e.first_seen_ns" class="cell-sub mono">起 {{ fmtTime(e.first_seen_ns) }}</div>
+                </td>
+                <td>{{ e.reason || e.rule }}</td>
+                <td class="mono muted">
+                  {{ e.dst_ports?.length ? e.dst_ports.map((p) => ':' + p).join(' ') : ':' + e.dst_port }}
+                </td>
                 <td class="col-actions">
                   <div class="row-actions">
-                    <button class="btn btn-sm btn-danger" @click="blockFromEvent(g.sample, 1)">封禁 1 小时</button>
-                    <button class="btn btn-sm" @click="allowFromEvent(g.sample)">加白</button>
-                    <button class="btn btn-sm" @click="openDrawer('事件详情', 'event', g.sample as unknown as Record<string, unknown>)">详情</button>
+                    <button class="btn btn-sm btn-danger" @click="blockFromEvent(e, 1)">封禁 1 小时</button>
+                    <button class="btn btn-sm" @click="allowFromEvent(e)">加白</button>
+                    <button class="btn btn-sm" @click="openDrawer('事件详情', 'event', e as unknown as Record<string, unknown>)">详情</button>
                   </div>
                 </td>
               </tr>
-              <tr v-if="!eventGroups.length"><td colspan="6" class="empty"><div class="title">窗口内没有事件</div>没有匹配的拦截记录</td></tr>
+              <tr v-if="!events.length"><td colspan="6" class="empty"><div class="title">窗口内没有事件</div>没有匹配的拦截记录</td></tr>
             </tbody>
           </table>
         </div>
         <div class="panel-note">
+          同源 + 同规则的重复命中已合并为一行（命中次数见「命中」列）。
           封禁/加白后立即下发到数据面；「攻击事件」页提供完整筛选与批量操作。
         </div>
       </template>

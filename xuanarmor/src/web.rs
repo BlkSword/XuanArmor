@@ -2055,6 +2055,10 @@ struct AttackEventsQuery {
     /// 协议号（6=TCP / 17=UDP / 1=ICMP / 58=ICMPv6）
     #[serde(default)]
     protocol: Option<u8>,
+    /// 按「源 IP + 规则」聚合成一条（v0.5.8）：
+    /// 同一攻击源反复命中同一规则时不再刷屏，返回 hits/first_seen/ports。
+    #[serde(default)]
+    aggregate: bool,
 }
 
 fn default_attack_events_limit() -> usize {
@@ -2088,6 +2092,22 @@ async fn attack_events_handler(
     let window = state.stats.attack_events(ATTACK_EVENT_WINDOW);
     let latest_seq = state.stats.attack_seq();
 
+    // 聚合模式：key = 源 IP + 规则 ID + 协议，统计命中次数与时间跨度
+    struct Agg {
+        src_ip: String,
+        rule_name: &'static str,
+        rule_id: u16,
+        protocol: u8,
+        hits: u64,
+        first_ns: u64,
+        last_ns: u64,
+        seq: u64,
+        ports: Vec<u16>,
+    }
+    let mut agg: Vec<Agg> = Vec::new();
+    let mut agg_index: std::collections::HashMap<(String, u16, u8), usize> =
+        std::collections::HashMap::new();
+
     let mut matched: Vec<serde_json::Value> = Vec::new();
     for (i, e) in window.iter().enumerate() {
         let src_ip = match xuanarmor_common::IpFamily::from_u8(e.family) {
@@ -2112,10 +2132,38 @@ async fn attack_events_handler(
                 continue;
             }
         }
+        let seq = latest_seq.saturating_sub(i as u64);
+        let ts = monotonic_to_wall_ns(e.timestamp_ns, offset_ns);
+        if q.aggregate {
+            let key = (src_ip.clone(), e.rule_id, e.protocol);
+            if let Some(&idx) = agg_index.get(&key) {
+                let item = &mut agg[idx];
+                item.hits += 1;
+                // 窗口是「新 → 旧」，所以首条是 last，末条是 first
+                item.first_ns = ts;
+                if !item.ports.contains(&e.dst_port) && item.ports.len() < 6 {
+                    item.ports.push(e.dst_port);
+                }
+            } else {
+                agg_index.insert(key, agg.len());
+                agg.push(Agg {
+                    src_ip: src_ip.clone(),
+                    rule_name,
+                    rule_id: e.rule_id,
+                    protocol: e.protocol,
+                    hits: 1,
+                    first_ns: ts,
+                    last_ns: ts,
+                    seq,
+                    ports: vec![e.dst_port],
+                });
+            }
+            continue;
+        }
         matched.push(serde_json::json!({
             // 全局单调序号：跨页稳定，可作前端列表 key
-            "seq": latest_seq.saturating_sub(i as u64),
-            "timestamp_ns": monotonic_to_wall_ns(e.timestamp_ns, offset_ns),
+            "seq": seq,
+            "timestamp_ns": ts,
             "src_ip": src_ip,
             "protocol": e.protocol,
             "rule_id": e.rule_id,
@@ -2124,6 +2172,28 @@ async fn attack_events_handler(
             // Ring Buffer 只上报 DROP 事件
             "action": "DROP",
         }));
+    }
+
+    if q.aggregate {
+        matched = agg
+            .into_iter()
+            .map(|a| {
+                serde_json::json!({
+                    "seq": a.seq,
+                    "timestamp_ns": a.last_ns,
+                    "first_seen_ns": a.first_ns,
+                    "last_seen_ns": a.first_ns,
+                    "src_ip": a.src_ip,
+                    "protocol": a.protocol,
+                    "rule_id": a.rule_id,
+                    "rule_name": a.rule_name,
+                    "hits": a.hits,
+                    "dst_ports": a.ports,
+                    "dst_port": a.ports.first().copied().unwrap_or(0),
+                    "action": "DROP",
+                })
+            })
+            .collect();
     }
 
     let total = matched.len();

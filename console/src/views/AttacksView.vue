@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PanelCard from '../components/PanelCard.vue'
 import IpLink from '../components/IpLink.vue'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import { openDrawer } from '../stores/ui'
@@ -24,6 +25,8 @@ const selected = ref<Set<string>>(new Set())
 const cursor = ref(-1)
 const searchEl = ref<HTMLInputElement | null>(null)
 const busy = ref(false)
+/** 聚合模式（默认开）：同一源反复命中同一规则合并成一条，避免刷屏（v0.5.8）。 */
+const aggregate = ref(true)
 
 const PROTO_NUM: Record<string, number> = { tcp: 6, udp: 17, icmp: 1 }
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
@@ -52,9 +55,10 @@ async function load() {
   try {
     const r = await api.attackEvents({
       limit: pageSize,
-      offset: (page.value - 1) * pageSize,
+      offset: aggregate.value ? 0 : (page.value - 1) * pageSize,
       q: q.value.trim() || undefined,
       protocol: proto.value === 'all' ? undefined : PROTO_NUM[proto.value],
+      aggregate: aggregate.value,
     })
     rows.value = r.items
     total.value = r.total
@@ -248,11 +252,16 @@ onBeforeUnmount(() => {
         <select v-model="proto" class="select" style="width: 118px">
           <option value="all">全部协议</option><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option>
         </select>
+        <label class="row" style="gap: 6px; font-size: 12px" title="同一源反复命中同一规则时合并为一条">
+          <ToggleSwitch :model-value="aggregate" @update:model-value="(v: boolean) => { aggregate = v; page = 1; load() }" />
+          聚合
+        </label>
         <span v-if="filtered" class="chip" title="当前筛选条件">
           已筛选 <button class="chip-x" @click="clearFilters">✕</button>
         </span>
         <div class="spacer"></div>
-        <span class="muted">第 {{ page }} / {{ pages }} 页</span>
+        <span v-if="!aggregate" class="muted">第 {{ page }} / {{ pages }} 页</span>
+        <span v-else class="muted">聚合视图（按源地址 + 规则）</span>
       </div>
 
       <div v-if="selected.size" class="bulkbar">
@@ -269,7 +278,7 @@ onBeforeUnmount(() => {
           <thead>
             <tr>
               <th class="col-check"><input type="checkbox" :checked="allChecked" @change="toggleAll" /></th>
-              <th>时间</th><th>源地址</th><th>目的端口</th><th>协议</th><th>命中规则</th><th>动作</th>
+              <th>时间</th><th>源地址</th><th v-if="aggregate" class="col-num">命中</th><th>目的端口</th><th>协议</th><th>命中规则</th><th>动作</th>
               <th class="col-actions">操作</th>
             </tr>
           </thead>
@@ -280,9 +289,15 @@ onBeforeUnmount(() => {
               @click="cursor = i"
             >
               <td class="col-check"><input type="checkbox" :checked="selected.has(r.id)" @change="toggle(r.id)" /></td>
-              <td class="mono muted">{{ fmtTime(r.timestamp_ns) }}</td>
+              <td class="mono muted">
+                {{ fmtTime(r.timestamp_ns) }}
+                <div v-if="aggregate && r.first_seen_ns" class="cell-sub mono">起 {{ fmtTime(r.first_seen_ns) }}</div>
+              </td>
               <td><IpLink :ip="r.src_ip" /></td>
-              <td class="mono">{{ r.dst_port || '—' }}</td>
+              <td v-if="aggregate" class="col-num mono"><b>{{ r.hits || 1 }}</b></td>
+              <td class="mono">
+                {{ aggregate && r.dst_ports?.length ? r.dst_ports.map((p) => ':' + p).join(' ') : (r.dst_port || '—') }}
+              </td>
               <td class="muted">{{ r.protocol }}</td>
               <td>{{ reasonLabel(r.reason) }}</td>
               <td>
@@ -294,7 +309,7 @@ onBeforeUnmount(() => {
                 <div class="row-actions">
                   <button class="btn btn-sm btn-danger" :disabled="busy" @click.stop="blockIp(r.src_ip)">封禁</button>
                   <button class="btn btn-sm" :disabled="busy" @click.stop="whitelistIp(r.src_ip)">加白</button>
-                  <button class="btn btn-sm btn-ghost" @click.stop="openDrawer('事件详情', 'event', r)">详情</button>
+                  <button class="btn btn-sm btn-ghost" @click.stop="openDrawer(aggregate ? 'IP 详情' : '事件详情', 'event', r)">详情</button>
                 </div>
               </td>
             </tr>
@@ -304,11 +319,15 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="tfoot">
-        <span>
+        <span v-if="aggregate">
+          聚合视图：{{ fmtInt(total) }} 组（源地址 + 规则）· 覆盖窗口 {{ fmtInt(windowSize) }} 条原始事件 ·
+          关闭「聚合」可逐条查看
+        </span>
+        <span v-else>
           每页 {{ pageSize }} 条 · 环形缓冲超过 {{ fmtInt(windowSize) }} 条后旧事件会被覆盖 ·
           <kbd>j</kbd>/<kbd>k</kbd> 移动 · <kbd>x</kbd> 选择 · <kbd>b</kbd> 封禁 · <kbd>Enter</kbd> 详情
         </span>
-        <div class="pager">
+        <div v-if="!aggregate" class="pager">
           <button class="btn btn-sm" :disabled="page <= 1 || loading" @click="prevPage">上一页</button>
           <button class="btn btn-sm" :disabled="page >= pages || loading" @click="nextPage">下一页</button>
         </div>

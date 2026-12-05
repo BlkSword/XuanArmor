@@ -179,6 +179,9 @@ function normalizeEvents(raw: unknown): AttackEvent[] {
       reason: e.reason ? reasonLabel(str(e.reason)) : rule,
       length: typeof e.length === 'number' ? e.length : undefined,
       interface: e.interface ? str(e.interface) : undefined,
+      hits: typeof e.hits === 'number' ? e.hits : undefined,
+      first_seen_ns: typeof e.first_seen_ns === 'number' ? e.first_seen_ns : undefined,
+      dst_ports: Array.isArray(e.dst_ports) ? (e.dst_ports as unknown[]).map((v) => num(v)) : undefined,
     }
   })
 }
@@ -546,7 +549,7 @@ export const api = {
    * 服务端只保留最近 1000 条环形缓冲；`total` 是窗口内过滤后的条数，
    * `truncated` 表示除当前页外窗口内仍有数据。
    */
-  async attackEvents(opts: AttackEventsOptions = {}): Promise<AttackEventPage> {
+  async attackEvents(opts: AttackEventsOptions & { aggregate?: boolean } = {}): Promise<AttackEventPage> {
     const limit = Math.min(Math.max(opts.limit ?? 200, 1), 200)
     const offset = Math.max(opts.offset ?? 0, 0)
     const q = (opts.q || '').trim()
@@ -564,6 +567,8 @@ export const api = {
     if (offset) params.set('offset', String(offset))
     if (q) params.set('q', q)
     if (opts.protocol != null) params.set('protocol', String(opts.protocol))
+    // axum 的 query 反序列化只接受 true/false，不能用 1
+    if (opts.aggregate) params.set('aggregate', 'true')
     const r = await fetchOrNull<RawObject>(`/api/attack-events?${params.toString()}`)
     if (!r) return { items: [], total: 0, window: 1000, truncated: false }
     return {

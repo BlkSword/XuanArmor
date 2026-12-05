@@ -56,6 +56,12 @@ export interface AttackEvent {
   /** 数据面 DropEvent 不含包长 */
   length?: number
   interface?: string
+  /** 聚合模式（v0.5.8）：同一源 + 同一规则在窗口内的命中次数 */
+  hits?: number
+  /** 聚合模式：窗口内最早一次命中（wall-clock ns） */
+  first_seen_ns?: number
+  /** 聚合模式：命中过的目的端口（最多 6 个） */
+  dst_ports?: number[]
 }
 
 export interface PacketSample {

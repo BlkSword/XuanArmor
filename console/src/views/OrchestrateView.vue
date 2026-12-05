@@ -101,41 +101,6 @@ function targetSummary(p: ProtectionProject): string {
   return list.length <= 2 ? list.join(', ') : list.slice(0, 2).join(', ') + ' +' + (list.length - 2)
 }
 
-/* ── 行内快速新建 ─────────────────────────────────────────── */
-const quick = ref({ name: '', port: '', action: 'defend' as ProtectionProject['action'] })
-const quickBusy = ref(false)
-const quickPortError = computed(() => {
-  const v = quick.value.port.trim()
-  if (!v) return ''
-  return /^(\*|\d{1,5})$/.test(v) && (v === '*' || Number(v) <= 65535) ? '' : '端口需为数字（0-65535）或 *'
-})
-async function quickAdd() {
-  const name = quick.value.name.trim()
-  if (!name) return toast('请输入项目名称', '', 'warn')
-  if (quickPortError.value) return toast('端口格式错误', quickPortError.value, 'warn')
-  if (projects.value.some((p) => p.name === name)) return toast('项目名已存在', name, 'warn')
-  quickBusy.value = true
-  try {
-    projects.value = [
-      ...projects.value,
-      {
-        name,
-        description: '',
-        protocol: 'tcp',
-        dport: quick.value.port.trim() || '*',
-        target_ips: [],
-        action: quick.value.action,
-        enabled_modules: [],
-        enabled: true,
-      } as ProtectionProject,
-    ]
-    await saveProjects()
-    quick.value = { name: '', port: '', action: 'defend' }
-  } finally {
-    quickBusy.value = false
-  }
-}
-
 onMounted(() => {
   loadProjects()
   loadModules()
@@ -157,35 +122,6 @@ onMounted(() => {
     </div>
 
     <PanelCard flush>
-      <div class="quick-add">
-        <input
-          v-model="quick.name"
-          class="input"
-          placeholder="项目名称（如 web-public）"
-          style="flex: 1.4"
-          @keyup.enter="quickAdd"
-        />
-        <input
-          v-model="quick.port"
-          class="input mono"
-          placeholder="端口，如 443 或 *"
-          style="width: 150px"
-          @keyup.enter="quickAdd"
-        />
-        <select v-model="quick.action" class="select" style="width: 168px">
-          <option value="defend">DEFEND · 按模块防护</option>
-          <option value="drop">DROP · 直接丢弃</option>
-          <option value="pass">PASS · 直接放行</option>
-        </select>
-        <button class="btn btn-primary btn-sm" :disabled="quickBusy" @click="quickAdd">
-          {{ quickBusy ? '添加中…' : '添加' }}
-        </button>
-        <button class="btn btn-sm" @click="openModal('新增防护项目', 'project')">高级…</button>
-      </div>
-      <div v-if="quickPortError" class="panel-note" style="border-top: 0; padding: 0 18px 8px; color: var(--danger)">
-        {{ quickPortError }}
-      </div>
-
       <div v-if="projects.length" class="proj-grid">
         <div v-for="p in projects" :key="p.name" class="proj-card" :class="{ off: !p.enabled }">
           <div class="pc-head">
@@ -238,7 +174,7 @@ onMounted(() => {
       </div>
       <div v-else class="empty" style="padding: 40px 0">
         <div class="title">暂无防护项目</div>
-        未配置时所有流量走全局模块；用上方输入框快速添加
+        未配置时所有流量走全局模块；点右上角「新增项目」添加
       </div>
 
       <div class="panel-note">
