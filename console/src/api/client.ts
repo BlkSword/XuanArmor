@@ -549,7 +549,7 @@ export const api = {
    * 服务端只保留最近 1000 条环形缓冲；`total` 是窗口内过滤后的条数，
    * `truncated` 表示除当前页外窗口内仍有数据。
    */
-  async attackEvents(opts: AttackEventsOptions & { aggregate?: boolean } = {}): Promise<AttackEventPage> {
+  async attackEvents(opts: AttackEventsOptions & { aggregate?: boolean; windowS?: number } = {}): Promise<AttackEventPage> {
     const limit = Math.min(Math.max(opts.limit ?? 200, 1), 200)
     const offset = Math.max(opts.offset ?? 0, 0)
     const q = (opts.q || '').trim()
@@ -569,6 +569,7 @@ export const api = {
     if (opts.protocol != null) params.set('protocol', String(opts.protocol))
     // axum 的 query 反序列化只接受 true/false，不能用 1
     if (opts.aggregate) params.set('aggregate', 'true')
+    if (opts.windowS) params.set('window_s', String(opts.windowS))
     const r = await fetchOrNull<RawObject>(`/api/attack-events?${params.toString()}`)
     if (!r) return { items: [], total: 0, window: 1000, truncated: false }
     return {

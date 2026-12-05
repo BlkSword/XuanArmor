@@ -2059,6 +2059,9 @@ struct AttackEventsQuery {
     /// 同一攻击源反复命中同一规则时不再刷屏，返回 hits/first_seen/ports。
     #[serde(default)]
     aggregate: bool,
+    /// 聚合模式下的时间窗口（秒）：只统计最近 N 秒的事件；缺省 = 整个环形窗口。
+    #[serde(default)]
+    window_s: Option<u64>,
 }
 
 fn default_attack_events_limit() -> usize {
@@ -2108,6 +2111,12 @@ async fn attack_events_handler(
     let mut agg_index: std::collections::HashMap<(String, u16, u8), usize> =
         std::collections::HashMap::new();
 
+    // 聚合模式的时间下界（wall-clock ns）：window_s 换算成"现在 - N 秒"
+    let since_wall_ns: Option<u64> = q.window_s.map(|s| {
+        let now_wall = monotonic_to_wall_ns(crate::time::monotonic_ns(), offset_ns);
+        now_wall.saturating_sub(s.saturating_mul(1_000_000_000))
+    });
+
     let mut matched: Vec<serde_json::Value> = Vec::new();
     for (i, e) in window.iter().enumerate() {
         let src_ip = match xuanarmor_common::IpFamily::from_u8(e.family) {
@@ -2134,6 +2143,11 @@ async fn attack_events_handler(
         }
         let seq = latest_seq.saturating_sub(i as u64);
         let ts = monotonic_to_wall_ns(e.timestamp_ns, offset_ns);
+        if let Some(since) = since_wall_ns {
+            if ts < since {
+                continue;
+            }
+        }
         if q.aggregate {
             let key = (src_ip.clone(), e.rule_id, e.protocol);
             if let Some(&idx) = agg_index.get(&key) {
@@ -2175,6 +2189,8 @@ async fn attack_events_handler(
     }
 
     if q.aggregate {
+        // 攻击量最大的排前面（v0.5.8）：hits 降序 → 最近命中降序
+        agg.sort_by(|a, b| b.hits.cmp(&a.hits).then(b.first_ns.cmp(&a.first_ns)));
         matched = agg
             .into_iter()
             .map(|a| {

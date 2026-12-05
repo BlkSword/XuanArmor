@@ -9,11 +9,12 @@ import { openDrawer, openModal } from '../stores/ui'
 import type { AttackEvent, BlockEntry, IpGroup, ThreatIntelFeed, WhitelistEntry } from '../api/types'
 import { fmtDuration, fmtInt, fmtTime, reasonLabel } from '../utils/format'
 
-type Tab = 'events' | 'black' | 'white' | 'groups' | 'geo' | 'feeds'
-const tab = ref<Tab>('events')
+type Tab = 'pending' | 'black' | 'white' | 'groups' | 'geo' | 'feeds'
+const tab = ref<Tab>('pending')
 
-/* ── 检测事件（v0.5.8）：与名单同页，看到可疑 IP 就地加黑/加白 ──
- * 借鉴雷池"检测事件 / 检测日志 / 规则"同页的设计，避免在事件页与名单页之间来回跳。
+/* ── 待封禁（v0.5.8） ───────────────────────────────────────
+ * 名单页只处理"该不该封"：展示攻击事件里**尚未进入黑名单**的来源（按命中数降序），
+ * 一键封禁/加白后即消失。全量分析与时间筛选留给「攻击事件」页，两页不重复。
  */
 const events = ref<AttackEvent[]>([])
 const eventTotal = ref(0)
@@ -21,13 +22,30 @@ const eventAuto = ref(true)
 const eventsLoading = ref(false)
 let eventTimer: number | undefined
 
+/** 当前黑名单里的地址集合（用于把"已封禁"的源从待封禁列表里排除）。 */
+const blockedSet = ref<Set<string>>(new Set())
+
+async function loadBlockedSet() {
+  const set = new Set<string>()
+  const pageSize = 2000
+  let offset = 0
+  for (let i = 0; i < 5; i++) {
+    const r = await api.blacklist({ limit: pageSize, offset })
+    r.items.forEach((b) => set.add(b.ip))
+    if (r.items.length < pageSize || offset + r.items.length >= r.total) break
+    offset += pageSize
+  }
+  blockedSet.value = set
+}
+
 async function loadEvents() {
   eventsLoading.value = true
   try {
-    // 服务端按「源 + 规则」聚合：覆盖整个 1000 条窗口，而不是只聚合当前页 50 条
-    const page = await api.attackEvents({ limit: 200, aggregate: true })
-    events.value = page.items
-    eventTotal.value = page.total
+    // 服务端按「源 + 规则」聚合（覆盖整个 1000 条窗口），再在本地剔除已封禁来源
+    const [page] = await Promise.all([api.attackEvents({ limit: 200, aggregate: true }), loadBlockedSet()])
+    const pending = page.items.filter((e) => !blockedSet.value.has(e.src_ip))
+    events.value = pending
+    eventTotal.value = pending.length
   } catch (e) {
     toast('加载事件失败', String(e), 'danger')
   } finally {
@@ -314,8 +332,8 @@ async function reloadGeo() {
 
     <PanelCard flush>
       <div class="tabs">
-        <button class="tab" :class="{ active: tab === 'events' }" @click="tab = 'events'">
-          检测事件 <span class="nav-badge">{{ eventTotal }}</span>
+        <button class="tab" :class="{ active: tab === 'pending' }" @click="tab = 'pending'">
+          待封禁 <span class="nav-badge">{{ eventTotal }}</span>
         </button>
         <button class="tab" :class="{ active: tab === 'black' }" @click="tab = 'black'">
           IP 黑名单 <span class="nav-badge">{{ fmtInt(total) }}</span>
@@ -334,9 +352,11 @@ async function reloadGeo() {
         </button>
       </div>
 
-      <template v-if="tab === 'events'">
+      <template v-if="tab === 'pending'">
         <div class="toolbar">
-          <span class="muted">{{ events.length }} 个来源 · 共 {{ eventTotal }} 组（窗口 1000 条，按 源地址+规则 聚合）</span>
+          <span class="muted">
+            {{ eventTotal }} 个来源尚未封禁（已排除黑名单内的 {{ blockedSet.size }} 个地址，窗口 1000 条）
+          </span>
           <div class="spacer"></div>
           <label class="row" style="gap: 6px; font-size: 12px">
             <ToggleSwitch :model-value="eventAuto" @update:model-value="(v: boolean) => (eventAuto = v)" />
@@ -369,13 +389,13 @@ async function reloadGeo() {
                   </div>
                 </td>
               </tr>
-              <tr v-if="!events.length"><td colspan="6" class="empty"><div class="title">窗口内没有事件</div>没有匹配的拦截记录</td></tr>
+              <tr v-if="!events.length"><td colspan="6" class="empty"><div class="title">没有待封禁的来源</div>窗口内的攻击来源都已加入黑名单，或暂无事件</td></tr>
             </tbody>
           </table>
         </div>
         <div class="panel-note">
-          同源 + 同规则的重复命中已合并为一行（命中次数见「命中」列）。
-          封禁/加白后立即下发到数据面；「攻击事件」页提供完整筛选与批量操作。
+          同源 + 同规则的重复命中已合并为一行；已封禁的来源不在此列表。
+          封禁/加白后立即下发到数据面；全量分析与时间筛选去「攻击事件」页。
         </div>
       </template>
 

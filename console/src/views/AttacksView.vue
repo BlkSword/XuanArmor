@@ -27,6 +27,15 @@ const searchEl = ref<HTMLInputElement | null>(null)
 const busy = ref(false)
 /** 聚合模式（默认开）：同一源反复命中同一规则合并成一条，避免刷屏（v0.5.8）。 */
 const aggregate = ref(true)
+/** 聚合视图的时间窗口（秒）；0 = 整个环形窗口（1000 条）。 */
+const aggWindow = ref(0)
+const AGG_WINDOWS: { label: string; value: number }[] = [
+  { label: '窗口全部', value: 0 },
+  { label: '近 15 分钟', value: 900 },
+  { label: '近 1 小时', value: 3600 },
+  { label: '近 6 小时', value: 21600 },
+  { label: '近 24 小时', value: 86400 },
+]
 
 const PROTO_NUM: Record<string, number> = { tcp: 6, udp: 17, icmp: 1 }
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
@@ -59,6 +68,7 @@ async function load() {
       q: q.value.trim() || undefined,
       protocol: proto.value === 'all' ? undefined : PROTO_NUM[proto.value],
       aggregate: aggregate.value,
+      windowS: aggregate.value && aggWindow.value ? aggWindow.value : undefined,
     })
     rows.value = r.items
     total.value = r.total
@@ -256,6 +266,15 @@ onBeforeUnmount(() => {
           <ToggleSwitch :model-value="aggregate" @update:model-value="(v: boolean) => { aggregate = v; page = 1; load() }" />
           聚合
         </label>
+        <select
+          v-if="aggregate"
+          :value="aggWindow"
+          class="select"
+          style="width: 132px"
+          @change="(e) => { aggWindow = Number((e.target as HTMLSelectElement).value); page = 1; load() }"
+        >
+          <option v-for="w in AGG_WINDOWS" :key="w.value" :value="w.value">{{ w.label }}</option>
+        </select>
         <span v-if="filtered" class="chip" title="当前筛选条件">
           已筛选 <button class="chip-x" @click="clearFilters">✕</button>
         </span>
