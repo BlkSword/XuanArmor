@@ -5,7 +5,7 @@ import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { api } from '../api/client'
 import { openConfirm } from '../stores/ui'
 import { PALETTE_LABEL, PALETTES, palette, setPalette, setTheme, store, toast } from '../stores/app'
-import type { ConfigSnapshot, FragmentPolicy, PortRateLimitConfig, RateLimitBlockMode } from '../api/types'
+import type { ConfigSnapshot, FragmentPolicy, ModuleState, PortRateLimitConfig, RateLimitBlockMode } from '../api/types'
 
 const cfg = ref<ConfigSnapshot | null>(null)
 const webhook = ref('')
@@ -55,8 +55,9 @@ const blockMode = ref<RateLimitBlockMode>('hard')
  * 设置页分段（v0.5.6）：此前把 9 个面板堆在一页，滚动很长且互不相关。
  * 现在按"改什么"分 5 段，当前段写进 URL（?tab=），刷新/分享保持。
  */
-export type SettingsTab = 'runtime' | 'access' | 'notify' | 'appearance' | 'about'
+export type SettingsTab = 'guard' | 'runtime' | 'access' | 'notify' | 'appearance' | 'about'
 const SETTINGS_TABS: { key: SettingsTab; label: string; hint: string }[] = [
+  { key: 'guard', label: '防护默认值', hint: '全局防御模块 · 新项目默认策略' },
   { key: 'runtime', label: '运行参数', hint: '限速处置 · 分片策略 · 包日志' },
   { key: 'access', label: '访问与令牌', hint: '会话凭据 · API Token' },
   { key: 'notify', label: '告警通知', hint: '阈值 · SMTP · 危险信号' },
@@ -65,7 +66,7 @@ const SETTINGS_TABS: { key: SettingsTab; label: string; hint: string }[] = [
 ]
 function initialTab(): SettingsTab {
   const q = new URLSearchParams(location.search).get('tab')
-  return SETTINGS_TABS.some((t) => t.key === q) ? (q as SettingsTab) : 'runtime'
+  return SETTINGS_TABS.some((t) => t.key === q) ? (q as SettingsTab) : 'guard'
 }
 const tab = ref<SettingsTab>(initialTab())
 const tabHint = computed(() => SETTINGS_TABS.find((t) => t.key === tab.value)?.hint || '')
@@ -74,6 +75,41 @@ function setTab(next: SettingsTab) {
   const url = new URL(location.href)
   url.searchParams.set('tab', next)
   history.replaceState(null, '', url.toString())
+}
+
+/* ── 全局防护模块（v0.5.8 从「编排」迁入，全局默认值集中一处） ── */
+const modules = ref<ModuleState[]>([])
+const modulesLoading = ref(true)
+const activeGroup = ref('全部')
+const groups = computed(() => ['全部', ...new Set(modules.value.map((m) => m.group))])
+const shownModules = computed(() =>
+  activeGroup.value === '全部' ? modules.value : modules.value.filter((m) => m.group === activeGroup.value),
+)
+const enabledModules = computed(() => modules.value.filter((m) => m.enabled).length)
+const stats = computed(() => store.stats)
+async function loadModules() {
+  modules.value = await api.modules(stats.value as never)
+  modulesLoading.value = false
+}
+async function toggleModule(m: ModuleState, v: boolean) {
+  const previous = m.enabled
+  m.enabled = v
+  try {
+    await api.patchModule(m.id, v)
+    toast(v ? '模块已启用' : '模块已停用', m.name, 'ok')
+  } catch (e) {
+    m.enabled = previous
+    const desc = store.role === 'readonly' ? '只读令牌不允许写操作（403）' : String(e)
+    toast('切换模块失败', desc, 'danger')
+  }
+}
+function moduleBadgeClass(m: ModuleState): string {
+  return m.enabled ? 'state ok' : 'state'
+}
+function moduleStat(m: ModuleState): string | null {
+  if (!m.statsKey) return null
+  const v = (store.stats as unknown as Record<string, number> | null)?.[m.statsKey]
+  return typeof v === 'number' ? v.toLocaleString() : null
 }
 
 const fragmentHint = computed(() => {
@@ -116,6 +152,7 @@ onMounted(async () => {
   ensureDefaults()
   await loadTokens()
   await loadNotify()
+  await loadModules().catch(() => {})
 })
 
 // ───────────── API Token 管理 ─────────────
@@ -299,6 +336,51 @@ async function resetToken() {
         @click="setTab(t.key)"
       >{{ t.label }}</button>
     </div>
+
+    <!-- 防护默认值：全局模块开关（所有"跟随全局"的项目都按这里执行） -->
+    <template v-if="tab === 'guard'">
+      <PanelCard
+        title="全局防御模块"
+        :sub="modulesLoading ? '加载中…' : enabledModules + ' / ' + modules.length + ' 启用 · 项目选择「跟随全局」时按这里执行'"
+        flush
+      >
+        <div class="segmented" style="align-self: flex-start; margin: 12px 18px">
+          <button v-for="g in groups" :key="g" :class="{ active: activeGroup === g }" @click="activeGroup = g">{{ g }}</button>
+        </div>
+        <div class="module-grid" style="padding: 0 18px 18px">
+          <div v-for="m in shownModules" :key="m.id" class="module-card">
+            <div class="mc-head">
+              <div class="col" style="gap: 1px; min-width: 0">
+                <div class="mc-name">{{ m.name }}</div>
+                <div class="muted" style="font-size: 11px">{{ m.group }}</div>
+              </div>
+              <div class="spacer"></div>
+              <span class="state" :class="m.enabled ? 'ok' : ''">
+                <span class="dot" :class="m.enabled ? 'ok' : ''"></span>{{ m.enabled ? '运行中' : '已停用' }}
+              </span>
+              <ToggleSwitch :model-value="m.enabled" @update:model-value="(v: boolean) => toggleModule(m, v)" />
+            </div>
+            <div class="mc-desc">{{ m.description }}</div>
+            <div v-if="m.fields && m.fields.filter((f) => f.key !== 'enabled').length" class="module-fields">
+              <div v-for="f in m.fields.filter((f) => f.key !== 'enabled')" :key="f.key" class="field">
+                <label class="field-label">{{ f.label }}</label>
+                <input v-if="f.type === 'number'" class="input mono" :value="f.value as number" />
+                <ToggleSwitch v-else :model-value="f.value as boolean" @update:model-value="(v: boolean) => (f.value = v)" />
+              </div>
+            </div>
+            <div class="mc-foot">
+              <div v-if="moduleStat(m)" class="mc-stats"><b>{{ moduleStat(m) }}</b><span class="muted">累计拦截</span></div>
+              <div v-else class="muted" style="font-size: 11.5px">无独立计数器</div>
+              <span class="muted mono" style="font-size: 10.5px">{{ m.id }}</span>
+            </div>
+          </div>
+        </div>
+        <div class="panel-note">
+          这里是**全局**开关：项目里显示「继承态」（虚线圈）的模块按这里的开/关执行；
+          项目被改成「自定义」后以项目自己的位图为准。
+        </div>
+      </PanelCard>
+    </template>
 
     <!-- 运行参数 -->
     <template v-if="tab === 'runtime'">

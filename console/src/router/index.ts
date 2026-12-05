@@ -26,7 +26,7 @@ export const navGroups: { label: string; items: { path: string; label: string; g
     items: [
       { path: '/lists', label: '名单', glyph: '⇄' },
       { path: '/rules', label: '规则', glyph: '⌁' },
-      { path: '/orchestrate', label: '编排', glyph: '◈' },
+      { path: '/orchestrate', label: '防护项目', glyph: '◈' },
     ],
   },
   {
@@ -47,7 +47,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/audit', component: () => import('../views/AuditView.vue'), meta: { title: '审计日志', sub: '控制面操作记录' } },
   { path: '/lists', component: () => import('../views/ListsView.vue'), meta: { title: '名单', sub: '谁不能进：黑名单 / 白名单 / 地域与 ASN' } },
   { path: '/rules', component: () => import('../views/RulesView.vue'), meta: { title: '规则', sub: '什么条件下不能进：端口 ACL / L7 指纹' } },
-  { path: '/orchestrate', component: () => import('../views/OrchestrateView.vue'), meta: { title: '编排', sub: '在哪个目标上启用哪些模块' } },
+  { path: '/orchestrate', component: () => import('../views/OrchestrateView.vue'), meta: { title: '防护项目', sub: '在哪个目标上启用哪些模块' } },
   { path: '/nodes', component: () => import('../views/NodesView.vue'), meta: { title: '节点', sub: 'Hub 节点与规则包同步' } },
   { path: '/settings', component: () => import('../views/SettingsView.vue'), meta: { title: '设置', sub: '运行参数与告警' } },
   { path: '/login', component: () => import('../views/LoginView.vue'), meta: { title: '登录', public: true } },
@@ -55,7 +55,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/access', redirect: '/lists' },
   { path: '/geoip', redirect: '/lists' },
   { path: '/l7', redirect: '/rules' },
-  { path: '/modules', redirect: '/orchestrate' },
+  { path: '/modules', redirect: '/settings?tab=guard' },
   { path: '/projects', redirect: '/orchestrate' },
   { path: '/hub', redirect: '/nodes' },
 ]

@@ -1019,6 +1019,19 @@ input[type="checkbox"] { width: 13px; height: 13px; accent-color: var(--accent);
   border-color: var(--accent); color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
+/* 继承态：只读展示全局开关，虚线边框与自定义区分（v0.5.8 三态继承） */
+.chip-btn.inherit {
+  border-style: dashed;
+  background: transparent;
+}
+.chip-btn.inherit.on { background: transparent; }
+/* 卡片底部的文字按钮（恢复继承） */
+.link-btn {
+  background: none; border: 0; padding: 0; margin-left: 6px;
+  color: var(--accent); font-size: inherit; cursor: pointer;
+  font-family: inherit;
+}
+.link-btn:hover { text-decoration: underline; }
 .pc-foot {
   display: flex; align-items: center; justify-content: space-between;
   margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--border);

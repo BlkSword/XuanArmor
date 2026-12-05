@@ -113,7 +113,7 @@
 
 Web 控制台前端是**独立的 Vue 3 + TypeScript 工程**，位于 `console/`（Vite 6 + `vite-plugin-singlefile` 构建为**单文件 HTML**），构建产物 `console/dist/index.html` 复制到 `xuanarmor/web/app.html`，由 `web.rs` 通过 `include_str!("../web/app.html")` 嵌入二进制：
 
-- `console/src/views/`：11 个页面（overview / analytics / attacks / packets / audit / lists / rules / orchestrate / nodes / settings / login），单文件 hash 路由，无服务端 fallback。导航按任务分 4 组（指挥 / 调查 / 拦截 / 平台），页面骨架统一为「标签页 + 工具条 + 批量条 + 表格 + 详情面板」；旧路径（`/access`、`/geoip`、`/l7`、`/modules`、`/projects`、`/hub`）重定向到新页面。架构说明见 `design/console-v3/IA.md`。
+- `console/src/views/`：11 个页面（overview / analytics / attacks / packets / audit / lists / rules / orchestrate / nodes / settings / login），单文件 hash 路由，无服务端 fallback。导航按任务分 4 组（指挥 / 调查 / 拦截 / 平台）；v0.5.8 起「编排」更名为「防护项目」，全局模块开关移到 设置 › 防护默认值，页面骨架统一为「标签页 + 工具条 + 批量条 + 表格 + 详情面板」；旧路径（`/access`、`/geoip`、`/l7`、`/modules`、`/projects`、`/hub`）重定向到新页面。架构说明见 `design/console-v3/IA.md`。
 - `/analytics`（分析，v0.5.5）是唯一的**回看**页，短窗口（≤24h）走 10s 采样、长窗口（7d/30d）走
   `/api/metrics/rollup?hours=` 的小时桶（`timeseries.rs` 里 30 天环形，桶内存增量、API 累加成累计值，
   前端逻辑与 series 一致）。时序点自 v0.5.5 起还带 `port_rate_blocked` / `fragment_blocked` /
