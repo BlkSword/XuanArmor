@@ -6,11 +6,96 @@ import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import { openDrawer, openModal } from '../stores/ui'
-import type { BlockEntry, ThreatIntelFeed, WhitelistEntry } from '../api/types'
+import type { AttackEvent, BlockEntry, ThreatIntelFeed, WhitelistEntry } from '../api/types'
 import { fmtDuration, fmtInt, fmtTime, reasonLabel } from '../utils/format'
 
-type Tab = 'black' | 'white' | 'geo' | 'feeds'
-const tab = ref<Tab>('black')
+type Tab = 'events' | 'black' | 'white' | 'geo' | 'feeds'
+const tab = ref<Tab>('events')
+
+/* ── 检测事件（v0.5.8）：与名单同页，看到可疑 IP 就地加黑/加白 ──
+ * 借鉴雷池"检测事件 / 检测日志 / 规则"同页的设计，避免在事件页与名单页之间来回跳。
+ */
+const events = ref<AttackEvent[]>([])
+const eventTotal = ref(0)
+const eventAuto = ref(true)
+const eventsLoading = ref(false)
+let eventTimer: number | undefined
+
+async function loadEvents() {
+  eventsLoading.value = true
+  try {
+    const page = await api.attackEvents({ limit: 50 })
+    events.value = page.items
+    eventTotal.value = page.total
+  } catch (e) {
+    toast('加载事件失败', String(e), 'danger')
+  } finally {
+    eventsLoading.value = false
+  }
+}
+function scheduleEvents() {
+  if (eventTimer) window.clearTimeout(eventTimer)
+  eventTimer = undefined
+  if (!eventAuto.value) return
+  eventTimer = window.setTimeout(async () => {
+    await loadEvents()
+    scheduleEvents()
+  }, 5000)
+}
+watch(eventAuto, () => scheduleEvents())
+/**
+ * 检测事件按源 IP 聚合（仿雷池"检测事件"）：同源多次命中合并成一行，
+ * 显示命中次数/最近时间/命中规则，避免刷屏。
+ */
+interface EventGroup {
+  ip: string
+  hits: number
+  last_ns: number
+  rules: string
+  ports: string
+  sample: AttackEvent
+}
+const eventGroups = computed<EventGroup[]>(() => {
+  const map = new Map<string, EventGroup>()
+  for (const e of events.value) {
+    const g = map.get(e.src_ip)
+    if (!g) {
+      map.set(e.src_ip, {
+        ip: e.src_ip,
+        hits: 1,
+        last_ns: e.timestamp_ns,
+        rules: e.rule,
+        ports: String(e.dst_port),
+        sample: e,
+      })
+      continue
+    }
+    g.hits += 1
+    if (e.timestamp_ns > g.last_ns) g.last_ns = e.timestamp_ns
+    if (!g.rules.includes(e.rule)) g.rules = g.rules + ' / ' + e.rule
+    const p = String(e.dst_port)
+    if (!g.ports.split(',').includes(p) && g.ports.split(',').length < 4) g.ports = g.ports + ',' + p
+  }
+  return [...map.values()].sort((a, b) => b.last_ns - a.last_ns)
+})
+
+async function blockFromEvent(e: AttackEvent, hours = 1) {
+  try {
+    await api.block(e.src_ip, hours * 3600)
+    toast('已封禁', e.src_ip + ' · ' + hours + ' 小时', 'ok')
+    await loadEvents()
+  } catch (err) {
+    toast('封禁失败', String(err), 'danger')
+  }
+}
+async function allowFromEvent(e: AttackEvent) {
+  try {
+    await api.addWhitelist(e.src_ip + '/32')
+    toast('已加入白名单', e.src_ip, 'ok')
+  } catch (err) {
+    toast('加白失败', String(err), 'danger')
+  }
+}
 
 /* ── 黑名单（服务端分页） ───────────────────────────────── */
 const blocks = ref<BlockEntry[]>([])
@@ -102,6 +187,8 @@ watch([q, reason, origin], () => {
 const onSaved = () => load()
 onMounted(async () => {
   window.addEventListener('xuanarmor:saved', onSaved)
+  await loadEvents().catch(() => {})
+  scheduleEvents()
   await load()
   await loadFeeds().catch(() => {})
   const cfg = await api.config()
@@ -225,6 +312,9 @@ async function reloadGeo() {
 
     <PanelCard flush>
       <div class="tabs">
+        <button class="tab" :class="{ active: tab === 'events' }" @click="tab = 'events'">
+          检测事件 <span class="nav-badge">{{ eventTotal }}</span>
+        </button>
         <button class="tab" :class="{ active: tab === 'black' }" @click="tab = 'black'">
           IP 黑名单 <span class="nav-badge">{{ fmtInt(total) }}</span>
         </button>
@@ -239,7 +329,46 @@ async function reloadGeo() {
         </button>
       </div>
 
-      <template v-if="tab === 'black'">
+      <template v-if="tab === 'events'">
+        <div class="toolbar">
+          <span class="muted">{{ eventGroups.length }} 个来源 · 共 {{ events.length }} 次命中（窗口内最多 1000 条，按源地址聚合）</span>
+          <div class="spacer"></div>
+          <label class="row" style="gap: 6px; font-size: 12px">
+            <ToggleSwitch :model-value="eventAuto" @update:model-value="(v: boolean) => (eventAuto = v)" />
+            自动刷新
+          </label>
+          <button class="btn btn-sm" :disabled="eventsLoading" @click="loadEvents()">
+            {{ eventsLoading ? '刷新中…' : '刷新' }}
+          </button>
+        </div>
+        <div class="table-wrap">
+          <table class="dt">
+            <thead><tr><th>源地址</th><th class="col-num">命中</th><th>最近时间</th><th>命中规则</th><th>目的端口</th><th class="col-actions">处理</th></tr></thead>
+            <tbody>
+              <tr v-for="g in eventGroups" :key="g.ip">
+                <td><IpLink :ip="g.ip" /></td>
+                <td class="col-num mono">{{ g.hits }}</td>
+                <td class="mono muted">{{ fmtTime(g.last_ns) }}</td>
+                <td>{{ g.rules }}</td>
+                <td class="mono muted">:{{ g.ports }}</td>
+                <td class="col-actions">
+                  <div class="row-actions">
+                    <button class="btn btn-sm btn-danger" @click="blockFromEvent(g.sample, 1)">封禁 1 小时</button>
+                    <button class="btn btn-sm" @click="allowFromEvent(g.sample)">加白</button>
+                    <button class="btn btn-sm" @click="openDrawer('事件详情', 'event', g.sample as unknown as Record<string, unknown>)">详情</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!eventGroups.length"><td colspan="6" class="empty"><div class="title">窗口内没有事件</div>没有匹配的拦截记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-note">
+          封禁/加白后立即下发到数据面；「攻击事件」页提供完整筛选与批量操作。
+        </div>
+      </template>
+
+      <template v-else-if="tab === 'black'">
         <div class="toolbar">
           <div class="search-inline"><span>⌕</span><input v-model="q" placeholder="搜索 IP / 原因 / 来源" /></div>
           <select v-model="reason" class="select" style="width: 132px">
@@ -348,7 +477,7 @@ async function reloadGeo() {
         <div class="panel-note">同步状态只保留在当前进程内；「同步全部」只触发一次，不改变各自的周期。</div>
       </template>
 
-      <template v-else>
+      <template v-else-if="tab === 'geo'">
         <div class="geo-body">
           <div class="setting-row">
             <div class="sr-main">

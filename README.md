@@ -447,7 +447,7 @@ xuanarmor tui
 xuanarmor status --endpoint http://xuanarmor-host:8720
 xuanarmor block 192.0.2.1 --endpoint http://xuanarmor-host:8720
 
-# 重置控制台 Token（12 位十六进制，会写回 config.toml）
+# 重置控制台 Token（16 位十六进制，仅 admin；会写回 config.toml）
 xuanarmor reset-token
 
 # 内核收包调优：先看计划，再执行，可还原
@@ -464,7 +464,7 @@ sudo xuanarmor tune --revert
   写操作返回 403；`GET /api/auth/check` 返回 `{"role":"admin"|"readonly"}`。
   只读 Token 适合监控抓取与只读大屏，不能用于控制台登录。
 - Web 控制台支持通过 `/login` 页面设置 Cookie，用于浏览器访问。
-- 控制台 Token 为 **12 位十六进制**（v0.5.4 起，此前为 64 位），便于人工抄录；
+- 控制台 Token 为 **16 位十六进制**（v0.5.8 起；v0.5.4~0.5.7 为 12 位），兼顾可抄录与爆破余量；
   `xuanarmor reset-token` 生成的新 Token 会自动写回配置文件，重启后保持。
 - 修改 `api_token` / `readonly_token` 后需重启服务生效。
 

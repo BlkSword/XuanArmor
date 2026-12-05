@@ -12,7 +12,7 @@
 - **控制面**：Rust + Tokio + axum，提供 REST API、中文 Web Dashboard、CLI、TUI、审计日志、持久化与告警。
 - **目标产物**：单二进制静态链接（musl），只需要 `xuanarmor` 一个可执行文件即可运行。
 
-> **重要限制**：XuanArmor 是主机级清洗盾，不能突破物理带宽上限；T 级带宽耗尽型攻击需要上游云厂商清洗。SYN Cookie 代理仅支持 IPv4 TCP（降级式挑战：仅 SYN Flood 源进入 Cookie 挑战，正常连接直通）；L7 扫描仅检查 TCP 首包；防护项目按精确 IP 匹配（target_ips 不能为空且至少包含一个 IPv4 目标；CIDR 由控制面展开，下限 /24，IPv6 目标暂不匹配，DEFEND 动作复用全局防御模块并按 `enabled_modules` 位图过滤，未配置模块视为全开）。
+> **重要限制**：XuanArmor 是主机级清洗盾，不能突破物理带宽上限；T 级带宽耗尽型攻击需要上游云厂商清洗。SYN Cookie 代理仅支持 IPv4 TCP（降级式挑战：仅 SYN Flood 源进入 Cookie 挑战，正常连接直通）；L7 扫描仅检查 TCP 首包；防护项目按精确 IP 匹配（target_ips 留空或写 `*` 表示「所有目标」，用 addr=0 通配键；CIDR 由控制面展开，下限 /24，IPv6 目标暂不匹配，DEFEND 动作复用全局防御模块并按 `enabled_modules` 位图过滤，未配置模块视为全开）。
 
 ---
 
@@ -387,7 +387,7 @@ xuanarmor check --config /etc/xuanarmor/config.toml
 # 启动 TUI
 xuanarmor tui
 
-# 重置 Web 控制台 Token（12 位十六进制，写回 config.toml）
+# 重置 Web 控制台 Token（16 位十六进制，仅 admin；写回 config.toml）
 xuanarmor reset-token
 
 # 内核收包调优（v0.5.4）：generic 走 RPS/RFS，native 走中断亲和性
@@ -506,7 +506,8 @@ sync_rules_enabled = true
 - **启动资源预检**：`[limits]`（v0.5.0）在加载 eBPF 前读取 `/proc/meminfo`：低于
   `refuse_memory_mb`（默认 256）拒绝启动，低于 `min_memory_mb`（默认 512）告警。
   400MB 实例上装 nginx + XuanArmor 会导致 sshd 失联，不要用 `XUANARMOR_ALLOW_LOW_MEMORY=1` 长期绕过。
-- **防护项目**：按 目的 IPv4 + 端口 + 协议 精确匹配（target_ips 的 CIDR 由控制面展开，下限 /24，IPv6 目标暂不匹配）；PASS/DROP 在数据面生效，DEFEND 按 `enabled_modules` 位图过滤全局防御模块（SYN_FLOOD/UDP_FLOOD/ICMP_FLOOD/RATE_LIMIT/L7_SCAN/GEOIP 已实现，PORT_ACL/TCP_RESET/ADAPTIVE 位保留）。
+- **防护项目**：按 目的 IPv4 + 端口 + 协议 精确匹配；`target_ips` 留空（或 `*`/`any`/`0.0.0.0/0`）表示「所有目标」，数据面用 `addr=0` 通配键、优先级低于精确项目，仅存在通配项目时才多查两档（`RuntimeConfig.project_wildcard`）。CIDR 下限 /24，IPv6 目标暂不匹配；PASS/DROP 在数据面生效，DEFEND 按 `enabled_modules` 位图过滤全局防御模块（SYN_FLOOD/UDP_FLOOD/ICMP_FLOOD/RATE_LIMIT/L7_SCAN/GEOIP/CONN_TRACK 生效；PORT_ACL/TCP_RESET/ADAPTIVE 位保留、前端不再展示）。
+- **认证**：控制台 Token 16 位十六进制（64 bit）；回环免认证豁免要求 Host 也是回环且无代理头，可用 `trust_loopback = false` 关闭；`POST /api/auth/reset-token` 仅 admin；登录限流为「客户端层 5 次锁定 + 对端 IP 30 次」双层。
 - **XDP 挂载**：由 `[xdp].mode` 控制（auto/native/generic，默认 auto）。native 失败时按
   `disable_offloads` 尝试关闭 virtio_net 的 rx-gro-hw/tx-checksum 后重试；仍失败则
   auto 回退 generic（native 模式直接报错退出，避免静默降级）。
