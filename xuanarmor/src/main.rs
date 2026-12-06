@@ -614,9 +614,8 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
             .web_bind
             .clone()
             .unwrap_or_else(|| format!("0.0.0.0:{}", config.web_port));
-        let loopback_bind = bind.starts_with("127.")
-            || bind.starts_with("localhost")
-            || bind.starts_with("[::1]");
+        let loopback_bind =
+            bind.starts_with("127.") || bind.starts_with("localhost") || bind.starts_with("[::1]");
         if !loopback_bind {
             warn!(
                 "控制台监听在 {bind} 且启用了回环免认证豁免（trust_loopback=true）。                 如果前面有反向代理，请确保设置 X-Forwarded-For/X-Real-IP，                 或把配置里的 trust_loopback 设为 false。"

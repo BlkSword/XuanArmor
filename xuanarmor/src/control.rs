@@ -171,7 +171,7 @@ impl ControlState {
             hub_connected: std::sync::atomic::AtomicBool::new(false),
             hub_active_url: std::sync::Mutex::new(String::new()),
             hub_config: config.hub.clone(),
-        ip_groups: tokio::sync::RwLock::new(config.ip_groups.clone()),
+            ip_groups: tokio::sync::RwLock::new(config.ip_groups.clone()),
             adaptive,
             applied_config: RwLock::new(None),
         };
@@ -569,7 +569,11 @@ impl ControlState {
     }
 
     /// 热更新部分运行时开关与速率限制参数。
-    pub async fn patch_runtime(&self, patch: RuntimeConfigPatch, actor: &str) -> anyhow::Result<()> {
+    pub async fn patch_runtime(
+        &self,
+        patch: RuntimeConfigPatch,
+        actor: &str,
+    ) -> anyhow::Result<()> {
         let mut snapshot = self.runtime.read().await.clone();
         // 部分字段下发（如仅传 enabled）时，零值字段视为"未提供"，沿用当前值后再校验，
         // 避免被 validate_runtime_patch 以 threshold=0 拒绝（v0.5.2 纠偏）。
@@ -916,10 +920,7 @@ impl ControlState {
                 for t in &p.target_ips {
                     if let Some(name) = crate::config::group_ref(t) {
                         if !groups.iter().any(|g| g.name == name) {
-                            anyhow::bail!(
-                                "防护项目 '{}' 引用了不存在的 IP 组：@{name}",
-                                p.name
-                            );
+                            anyhow::bail!("防护项目 '{}' 引用了不存在的 IP 组：@{name}", p.name);
                         }
                     }
                 }
@@ -1464,18 +1465,13 @@ fn init_config_map(ebpf: &mut Ebpf, config: &Config) -> anyhow::Result<()> {
         fragment_policy: fragment_policy_to_u8(&config.xdp.fragment_policy),
         rate_limit_soft: u8::from(config.rate_limit.block_mode.eq_ignore_ascii_case("soft")),
         // 是否配置了「所有目标」项目；真正的值会在 init_protection_projects_map 里按展开结果重写
-        project_wildcard: u8::from(
-            config
-                .protection_projects
-                .iter()
-                .any(|p| {
-                    p.enabled
-                        && (p.target_ips.is_empty()
-                            || p.target_ips
-                                .iter()
-                                .any(|t| matches!(t.trim(), "*" | "any" | "0.0.0.0/0")))
-                }),
-        ),
+        project_wildcard: u8::from(config.protection_projects.iter().any(|p| {
+            p.enabled
+                && (p.target_ips.is_empty()
+                    || p.target_ips
+                        .iter()
+                        .any(|t| matches!(t.trim(), "*" | "any" | "0.0.0.0/0")))
+        })),
         padding: [0; 1],
     };
     tracing::debug!(

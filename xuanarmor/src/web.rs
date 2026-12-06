@@ -577,10 +577,7 @@ async fn reset_token_handler(
     // 安全审计 H-1：此前任何已认证写角色（含 operator）都能重置令牌，
     // 且响应直接返回新令牌 —— operator 一步即可接管 admin 并把管理员踢下线。
     if !ctx.role.is_admin() {
-        return api_err_response(
-            StatusCode::FORBIDDEN,
-            "reset-token 需要 admin 角色",
-        );
+        return api_err_response(StatusCode::FORBIDDEN, "reset-token 需要 admin 角色");
     }
     let new_token = state.auth.reset_token().await;
     // 持久化到配置文件，避免服务重启后回退到旧密码。
@@ -1468,7 +1465,10 @@ async fn set_ip_groups_handler(
     Json(req): Json<SetIpGroupsReq>,
 ) -> Result<&'static str, ApiError> {
     if req.groups.len() > 256 {
-        return Err(api_err(StatusCode::BAD_REQUEST, "too many ip groups (max 256)"));
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "too many ip groups (max 256)",
+        ));
     }
     state
         .control

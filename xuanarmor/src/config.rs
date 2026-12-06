@@ -1545,8 +1545,12 @@ mod tests {
     /// 仍然拒绝非法目标与过宽网段。
     #[test]
     fn test_validate_projects_rejects_invalid_targets() {
-        assert!(validate_protection_projects_list(&[project_with_targets(vec!["not-an-ip"])]).is_err());
-        assert!(validate_protection_projects_list(&[project_with_targets(vec!["10.0.0.0/8"])]).is_err());
+        assert!(
+            validate_protection_projects_list(&[project_with_targets(vec!["not-an-ip"])]).is_err()
+        );
+        assert!(
+            validate_protection_projects_list(&[project_with_targets(vec!["10.0.0.0/8"])]).is_err()
+        );
     }
 
     #[test]
