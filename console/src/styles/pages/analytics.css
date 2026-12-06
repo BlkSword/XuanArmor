@@ -1,0 +1,44 @@
+/* ==========================================================================
+   分析（回看）页独有布局 —— 只用 app.css 的 token，不写色值 / 不造组件
+   选择器一律以 .page-analytics 开头
+   ========================================================================== */
+
+/* 右侧窄栏：命中规则 / 被攻击端口 两张卡叠放 */
+.page-analytics .side-col {
+  gap: var(--s4);
+  min-width: 0;
+}
+
+/* 原因曲线的分类色图例：5 条曲线一行放不下时换行，不挤掉图表 */
+.page-analytics .reason-legend {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  margin-bottom: 12px;
+}
+
+/* 事件来源 TOP：占比列给足宽度，条形不被长 IP 挤扁 */
+.page-analytics .col-share {
+  width: 22%;
+}
+.page-analytics .share-track {
+  display: block;
+}
+
+/* 事件来源 TOP 的卡脚：表格卡片被右侧栏撑高时，把说明压到卡片底部 */
+.page-analytics .panel-body.flush.grow {
+  display: flex;
+  flex-direction: column;
+}
+.page-analytics .panel-body.flush.grow > .table-wrap {
+  flex: 1 1 auto;
+}
+
+/* 图表为空时的空态：比默认空态矮一点，避免把卡片撑得比有数据时还高 */
+.page-analytics .chart-empty {
+  padding: 22px 16px;
+}
+
+/* 页头副标题里的「长窗口」标记：与分段控件呼应 */
+.page-analytics .window-flag {
+  margin-left: 2px;
+}

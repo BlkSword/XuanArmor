@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props = defineProps<{ title?: string; sub?: string; flush?: boolean; bodyStyle?: string }>()
+const props = defineProps<{ title?: string; sub?: string; flush?: boolean; bodyStyle?: string; bodyClass?: string }>()
 </script>
 <template>
   <section class="panel">
@@ -8,7 +8,7 @@ const props = defineProps<{ title?: string; sub?: string; flush?: boolean; bodyS
       <div v-if="props.sub" class="panel-sub">{{ props.sub }}</div>
       <div class="panel-actions"><slot name="actions" /></div>
     </header>
-    <div class="panel-body" :class="{ flush: props.flush }" :style="props.bodyStyle">
+    <div class="panel-body" :class="[props.flush ? 'flush' : '', props.bodyClass || '']" :style="props.bodyStyle">
       <slot />
     </div>
   </section>

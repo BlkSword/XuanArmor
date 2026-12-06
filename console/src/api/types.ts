@@ -169,10 +169,18 @@ export interface ProtectionProject {
 }
 
 export interface SeriesPoint {
+  /** 采样时刻（毫秒，wall-clock）。 */
   t: number
+  /**
+   * 每秒**放行**包数（后端 passed_delta / elapsed）。
+   * 入站总量 = pps + dps；stats.current_pps 才是「每秒处理的总包数」。
+   */
   pps: number
+  /** 每秒丢弃包数。 */
   dps: number
+  /** 与 pps 同义（放行包/秒），保留给按字段名取值的调用方。 */
   passed: number
+  /** 与 dps 同义（丢弃包/秒）。 */
   dropped: number
   /**
    * 逐原因累计拦截计数（v0.5.5 分析页）。

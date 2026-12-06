@@ -1,10 +1,22 @@
 <script setup lang="ts">
+import '../styles/pages/rules.css'
 import { ref, onMounted, watch } from 'vue'
 import PanelCard from '../components/PanelCard.vue'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import { openModal } from '../stores/ui'
 import type { L7Pattern, PortAclEntry } from '../api/types'
+import UiSelect from '../components/UiSelect.vue'
+
+const ACL_PROTOCOL_OPTIONS = [
+  { value: 'tcp', label: 'TCP' },
+  { value: 'udp', label: 'UDP' },
+  { value: 'icmp', label: 'ICMP' },
+]
+const ACL_ACTION_OPTIONS = [
+  { value: 'accept', label: 'ACCEPT（放行）' },
+  { value: 'deny', label: 'DENY（丢弃）' },
+]
 
 type Tab = 'acl' | 'l7'
 const tab = ref<Tab>('acl')
@@ -85,114 +97,185 @@ watch(tab, (t) => {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page page-rules">
     <div class="page-head">
-      <div class="page-title">规则</div>
-      <div class="page-meta">
-        端口 ACL <span class="mono">{{ acls.length }} / 32</span> · L7 指纹
-        <span class="mono">{{ patterns.length }} / 8</span>
+      <div>
+        <h1 class="page-title">规则</h1>
+        <div class="page-meta">
+          <span>端口 ACL <span class="mono">{{ acls.length }} / 32</span></span>
+          <span>·</span>
+          <span>L7 指纹 <span class="mono">{{ patterns.length }} / 8</span></span>
+        </div>
       </div>
       <div class="page-actions">
         <template v-if="tab === 'acl'">
-          <span v-if="aclDirty" class="state warn"><span class="dot warn"></span>未保存</span>
-          <button class="btn btn-sm" @click="addAcl">新增规则</button>
-          <button class="btn btn-primary btn-sm" :disabled="aclBusy" @click="saveAcl">保存</button>
+          <span v-if="aclDirty" class="pill warn">未保存</span>
+          <button class="btn btn-sm" @click="addAcl">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            新增规则
+          </button>
+          <button class="btn btn-primary btn-sm" :disabled="aclBusy" @click="saveAcl">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7" /></svg>
+            保存
+          </button>
         </template>
         <template v-else>
-          <span class="state" :class="patterns.length >= 8 ? 'warn' : 'ok'">
-            <span class="dot" :class="patterns.length >= 8 ? 'warn' : 'ok'"></span>{{ patterns.length }} / 8
-          </span>
-          <button class="btn btn-sm" @click="openModal('新增 L7 指纹', 'l7')">新增</button>
-          <button class="btn btn-primary btn-sm" @click="saveL7">保存</button>
+          <span class="pill no-dot" :class="patterns.length >= 8 ? 'warn' : ''">{{ patterns.length }} / 8</span>
+          <button class="btn btn-sm" @click="openModal('新增 L7 指纹', 'l7')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            新增
+          </button>
+          <button class="btn btn-primary btn-sm" @click="saveL7">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7" /></svg>
+            保存
+          </button>
         </template>
       </div>
     </div>
 
     <PanelCard flush>
-      <div class="tabs">
-        <button class="tab" :class="{ active: tab === 'acl' }" @click="tab = 'acl'">
-          端口 ACL <span class="nav-badge">{{ acls.length }}</span>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" :aria-selected="tab === 'acl'" :class="{ active: tab === 'acl' }" @click="tab = 'acl'">
+          端口 ACL <span class="count">{{ acls.length }}</span>
         </button>
-        <button class="tab" :class="{ active: tab === 'l7' }" @click="tab = 'l7'">
-          L7 指纹 <span class="nav-badge">{{ patterns.length }}</span>
+        <button class="tab" role="tab" :aria-selected="tab === 'l7'" :class="{ active: tab === 'l7' }" @click="tab = 'l7'">
+          L7 指纹 <span class="count">{{ patterns.length }}</span>
         </button>
       </div>
 
-      <template v-if="tab === 'acl'">
-        <div class="table-wrap">
-          <table class="dt">
-            <thead><tr><th style="width: 160px">协议</th><th style="width: 180px">目的端口</th><th style="width: 180px">动作</th><th class="col-actions">操作</th></tr></thead>
-            <tbody>
-              <tr v-for="(a, i) in acls" :key="i">
-                <td>
-                  <select v-model="a.protocol" class="select" style="width: 120px" @change="aclDirty = true">
-                    <option value="tcp">TCP</option>
-                    <option value="udp">UDP</option>
-                    <option value="icmp">ICMP</option>
-                  </select>
-                </td>
-                <td><input v-model="a.dport" class="input mono" inputmode="numeric" placeholder="443" @input="aclDirty = true" /></td>
-                <td>
-                  <select v-model="a.action" class="select" style="width: 140px" @change="aclDirty = true">
-                    <option value="accept">ACCEPT（放行）</option>
-                    <option value="deny">DENY（丢弃）</option>
-                  </select>
-                </td>
-                <td class="col-actions">
-                  <div class="row-actions"><button class="btn btn-sm" @click="removeAcl(i)">删除</button></div>
-                </td>
-              </tr>
-              <tr v-if="!acls.length"><td colspan="4" class="empty"><div class="title">暂无端口 ACL</div>最多 32 条；空表时数据面跳过匹配</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="panel-note">按协议 + 目的端口匹配，先于黑名单之外的其余模块；最多 32 条，超出不生效。</div>
-      </template>
-
-      <template v-else>
-        <div class="l7-body">
+      <Transition name="fade" mode="out-in">
+        <!-- ── 端口 ACL：可编辑行 ─────────────────────────────── -->
+        <div v-if="tab === 'acl'" key="acl" class="tab-panel">
+          <div class="toolbar">
+            <span class="muted">每条规则按 协议 + 目的端口 精确匹配；空表时数据面跳过匹配</span>
+            <div class="spacer"></div>
+            <span class="muted">容量</span>
+            <span class="mono">{{ acls.length }} / 32</span>
+            <span class="progress cap" :class="acls.length >= 32 ? 'warn' : ''">
+              <i :style="{ width: Math.min(100, (acls.length / 32) * 100) + '%' }"></i>
+            </span>
+          </div>
           <div class="table-wrap">
             <table class="dt">
-              <thead><tr><th style="width: 46px">#</th><th>特征串</th><th>掩码</th><th class="col-num">字节长度</th><th>在线探测</th><th class="col-actions">操作</th></tr></thead>
-              <tbody>
-                <tr v-for="(p, i) in patterns" :key="i">
+              <thead>
+                <tr>
+                  <th class="col-idx">#</th>
+                  <th>协议</th>
+                  <th>目的端口</th>
+                  <th>动作</th>
+                  <th class="col-actions">操作</th>
+                </tr>
+              </thead>
+              <TransitionGroup tag="tbody" name="rise">
+                <tr v-for="(a, i) in acls" :key="i">
                   <td class="muted mono">{{ i + 1 }}</td>
-                  <td><input v-model="p.pattern" class="input mono" placeholder="GET /" /></td>
-                  <td><input v-model="p.mask" class="input mono" placeholder="全匹配" /></td>
-                  <td class="col-num mono muted">{{ byteLen(p.pattern) }} B</td>
                   <td>
-                    <span class="state" :class="match(p) ? 'danger' : ''">
-                      <span class="dot" :class="match(p) ? 'danger' : ''"></span>{{ match(p) ? '命中' : '不命中' }}
-                    </span>
+                    <UiSelect v-model="a.protocol" :options="ACL_PROTOCOL_OPTIONS" label="协议" :min-width="84" @change="aclDirty = true" />
+                  </td>
+                  <td>
+                    <input v-model="a.dport" class="input mono" inputmode="numeric" placeholder="443" aria-label="目的端口" @input="aclDirty = true" />
+                  </td>
+                  <td>
+                    <UiSelect v-model="a.action" :options="ACL_ACTION_OPTIONS" label="动作" :min-width="132" @change="aclDirty = true" />
                   </td>
                   <td class="col-actions">
-                    <div class="row-actions"><button class="btn btn-sm" @click="removePattern(i)">删除</button></div>
+                    <div class="row-actions"><button class="btn btn-sm" @click="removeAcl(i)">删除</button></div>
                   </td>
                 </tr>
-                <tr v-if="!patterns.length"><td colspan="6" class="empty"><div class="title">暂无指纹</div>添加后 L7 模块才会扫描载荷</td></tr>
-              </tbody>
+                <tr v-if="!acls.length" key="empty">
+                  <td colspan="5">
+                    <div class="empty">
+                      <div class="glyph">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6M16 12l3 3-3 3" /></svg>
+                      </div>
+                      <div class="title">暂无端口 ACL</div>
+                      最多 32 条；空表时数据面跳过匹配
+                      <button class="btn btn-sm empty-action" @click="addAcl">新增规则</button>
+                    </div>
+                  </td>
+                </tr>
+              </TransitionGroup>
             </table>
           </div>
-          <div class="probe">
-            <div class="field">
-              <label class="field-label">在线探测 · 载荷样本（不会下发数据面）</label>
-              <textarea v-model="probe" class="input mono" rows="3"></textarea>
+          <div class="panel-note">按协议 + 目的端口匹配，先于黑名单之外的其余模块；最多 32 条，超出不生效。</div>
+        </div>
+
+        <!-- ── L7 指纹 + 在线探测 ─────────────────────────────── -->
+        <div v-else key="l7" class="tab-panel">
+          <div class="toolbar">
+            <span class="muted">只匹配 TCP 载荷前 8 字节；命中即丢弃</span>
+            <div class="spacer"></div>
+            <span class="muted">容量</span>
+            <span class="mono">{{ patterns.length }} / 8</span>
+            <span class="progress cap" :class="patterns.length >= 8 ? 'warn' : ''">
+              <i :style="{ width: Math.min(100, (patterns.length / 8) * 100) + '%' }"></i>
+            </span>
+          </div>
+          <div class="l7-body">
+            <div class="table-wrap">
+              <table class="dt">
+                <thead>
+                  <tr>
+                    <th class="col-idx">#</th>
+                    <th>特征串</th>
+                    <th>掩码</th>
+                    <th class="col-num">字节长度</th>
+                    <th>在线探测</th>
+                    <th class="col-actions">操作</th>
+                  </tr>
+                </thead>
+                <TransitionGroup tag="tbody" name="rise">
+                  <tr v-for="(p, i) in patterns" :key="i">
+                    <td class="muted mono">{{ i + 1 }}</td>
+                    <td><input v-model="p.pattern" class="input mono" placeholder="GET /" aria-label="特征串" /></td>
+                    <td><input v-model="p.mask" class="input mono" placeholder="全匹配" aria-label="掩码" /></td>
+                    <td class="col-num">{{ byteLen(p.pattern) }} B</td>
+                    <td>
+                      <span class="pill" :class="match(p) ? 'danger' : 'no-dot'">{{ match(p) ? '命中' : '不命中' }}</span>
+                    </td>
+                    <td class="col-actions">
+                      <div class="row-actions"><button class="btn btn-sm" @click="removePattern(i)">删除</button></div>
+                    </td>
+                  </tr>
+                  <tr v-if="!patterns.length" key="empty">
+                    <td colspan="6">
+                      <div class="empty">
+                        <div class="glyph">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6M16 12l3 3-3 3" /></svg>
+                        </div>
+                        <div class="title">暂无指纹</div>
+                        添加后 L7 模块才会扫描载荷
+                      </div>
+                    </td>
+                  </tr>
+                </TransitionGroup>
+              </table>
             </div>
-            <div class="detail-grid" style="margin-top: 10px">
-              <div class="detail-cell"><div class="dc-label">字节数</div><div class="dc-value mono">{{ byteLen(probe) }}</div></div>
-              <div class="detail-cell"><div class="dc-label">前 8 字节</div><div class="dc-value mono">{{ first8(probe) }}</div></div>
-              <div class="detail-cell"><div class="dc-label">保存状态</div><div class="dc-value">{{ saved ? '已保存' : '未保存' }}</div></div>
+            <div class="probe">
+              <div class="field">
+                <label class="field-label">在线探测 · 载荷样本（不会下发数据面）</label>
+                <textarea v-model="probe" class="input mono" rows="3"></textarea>
+              </div>
+              <div class="detail-grid probe-grid">
+                <div class="detail-cell">
+                  <div class="dc-label">字节数</div>
+                  <div class="dc-value mono">{{ byteLen(probe) }}</div>
+                </div>
+                <div class="detail-cell">
+                  <div class="dc-label">前 8 字节</div>
+                  <div class="dc-value mono">{{ first8(probe) }}</div>
+                </div>
+                <div class="detail-cell">
+                  <div class="dc-label">保存状态</div>
+                  <div class="dc-value">{{ saved ? '已保存' : '未保存' }}</div>
+                </div>
+              </div>
+              <div class="probe-hint">左侧「在线探测」列按当前样本比对；改动样本不会下发数据面。</div>
             </div>
           </div>
+          <div class="panel-note">仅匹配 TCP 载荷前 8 字节，不支持分段重组；同一时刻最多 8 条。</div>
         </div>
-        <div class="panel-note">仅匹配 TCP 载荷前 8 字节，不支持分段重组；同一时刻最多 8 条。</div>
-      </template>
+      </Transition>
     </PanelCard>
   </div>
 </template>
-
-<style scoped>
-.l7-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0; }
-.l7-body > .table-wrap { border-right: 1px solid var(--line, #e6e6e6); }
-.probe { padding: 14px 16px; }
-</style>

@@ -18,19 +18,59 @@ XuanArmor is a host-level L3-L4 network protection system built on eBPF/XDP. It 
 
 ## Console preview
 
-The built-in web console is a single-file SPA embedded into the binary. It is designed for
-high-density, low-noise operations: structure with hairlines instead of shadows, color only for
-state, tabular numbers right-aligned — the whole protection posture fits on one screen.
+The built-in web console is a **single-file SPA** embedded into the binary (no static assets to deploy).
+It uses design system v4 "Ink Armor": dark-first (light "Frost Armor" theme available), depth through
+**five surface layers** instead of stacked borders, **color only for stance** (blade-cyan = interactive /
+passed, red = dropped, amber = challenged, jade = healthy) and tabular, right-aligned numbers.
+Navigation is grouped by task — Command / Investigate / Intercept / Platform — with a shared skeleton of
+tabs + toolbar + bulk bar + table + detail drawer.
 
-| Overview | Access control |
+| Overview · posture (under attack) | Analytics · traffic & drops |
 |---|---|
-| ![Overview](docs/screenshots/console-overview.png) | ![Access control](docs/screenshots/console-access.png) |
+| ![Overview](docs/screenshots/console-overview.png) | ![Analytics](docs/screenshots/console-analytics.png) |
 
-| Protection modules | Dark theme |
+| Attack events | Lists · black / white / IP groups |
 |---|---|
-| ![Modules](docs/screenshots/console-modules.png) | ![Dark theme](docs/screenshots/console-dark.png) |
+| ![Events](docs/screenshots/console-attacks.png) | ![Lists](docs/screenshots/console-lists.png) |
 
-Charts are hand-written SVG components (no ECharts); the console bundle is ~239KB (80KB gzipped).
+| Rules · port ACLs / L7 signatures | Protection projects |
+|---|---|
+| ![Rules](docs/screenshots/console-rules.png) | ![Projects](docs/screenshots/console-orchestrate.png) |
+
+| Audit log (hash chain) | Settings · theme & density |
+|---|---|
+| ![Audit](docs/screenshots/console-audit.png) | ![Settings](docs/screenshots/console-settings.png) |
+
+| Light theme "Frost Armor" | Login |
+|---|---|
+| ![Light theme](docs/screenshots/console-overview-light.png) | ![Login](docs/screenshots/console-login.png) |
+
+Highlights:
+
+- **Overview**: one-sentence posture, inbound / dropped / block-rate figures, a scrubbing flow diagram
+  (inbound → XuanArmor → passed / dropped, width scales with live traffic), threat line when danger ≥ L1,
+  plus trend chart, drop-reason composition, top attackers, module status, effectiveness and map water level.
+- **Analytics**: the only look-back page — 15m / 1h / 6h / 24h / 7d / 30d windows (kept in the URL and shared
+  with Overview), window-incremental reason composition, per-bucket breakdown, CSV export.
+- **Investigate**: attack events (aggregated / per-packet, time window, bulk block, IP profile drawer),
+  packet samples (ASCII / hex first packet), audit log (actor / object / result, chain verification, SSE).
+- **Intercept**: lists (blacklist / whitelist / IP groups / GeoIP & ASN / intel feeds), rules (port ACLs,
+  L7 signatures), protection projects (PASS / DROP / DEFEND with tri-state module inheritance).
+- **Platform**: nodes & Hub, settings (guard defaults, runtime, tokens, notifications, appearance, about).
+- **Interaction**: ⌘K / Ctrl+K command palette, `g`-prefixed navigation, `r` to refresh; `j/k`, `x`, `b`,
+  `Enter` inside attack events; all lists are server-paginated.
+- **Charts**: hand-written SVG (no ECharts); high-variance series are bucket-aggregated, adaptively smoothed
+  and drawn with a min/max envelope band, so integer jitter at low traffic no longer looks like dense hairlines.
+  All motion is hand-written and zero-dependency, disabled under `prefers-reduced-motion`.
+- The single-file bundle is **~487KB (185KB gzipped, Geist fonts inlined)**; runtime deps are just Vue and vue-router.
+
+### Hub console
+
+`xuanarmor-hub` ships its own zero-build console (`/` and `/login`) sharing the same v4 tokens: KPIs
+(shared policies / registered nodes / online nodes / audit-chain status), node heartbeats, searchable and
+reason-filtered shared blocklist, confirm-before-unblock, 5s refresh, and a token kept only in sessionStorage.
+
+![Hub console](docs/screenshots/hub-dashboard.png)
 
 ## Quick Start (One-Command Install)
 
@@ -226,8 +266,8 @@ Upgrade, rollback, and uninstall (v0.5.0):
 
 ```bash
 # Upgrade to a specific version; the current install is backed up first
-sudo bash scripts/install.sh --version 0.5.4
-sudo bash scripts/install.sh --version 0.5.4 --sha256 <official-sha256>
+sudo bash scripts/install.sh --version 0.5.8
+sudo bash scripts/install.sh --version 0.5.8 --sha256 <official-sha256>
 
 # Roll back to the latest backup (or a specific backup directory)
 sudo bash scripts/install.sh --rollback

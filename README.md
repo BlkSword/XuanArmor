@@ -31,7 +31,7 @@ XuanArmor 是基于 eBPF/XDP 的主机级 L3-L4 网络防护系统，用于在 L
 一行命令完成下载、SHA256 校验、安装、systemd 注册与启动：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install.sh | sudo bash -s -- --version 0.5.4
+curl -fsSL https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install.sh | sudo bash -s -- --version 0.5.8
 ```
 
 安装脚本会先做环境预检，其中包含 **XDP 模式检测**：读取 `ethtool -i` / `ethtool -k` 与
@@ -56,39 +56,69 @@ curl -fsSL https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/ins
 
 ```bash
 # 直连版
-curl -fsSL https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install.sh | sudo bash -s -- --version 0.5.4
+curl -fsSL https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install.sh | sudo bash -s -- --version 0.5.8
 
 # 加速版（国内推荐；脚本本身也经加速站下载）
-curl -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install-cn.sh | sudo bash -s -- --version 0.5.4
+curl -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/BlkSword/XuanArmor/main/scripts/install-cn.sh | sudo bash -s -- --version 0.5.8
 ```
 
 加速站前缀可用 `XUANARMOR_GH_PROXY` 覆盖，例如
-`sudo XUANARMOR_GH_PROXY=https://gh-proxy.org/ bash install-cn.sh --version 0.5.4`。
+`sudo XUANARMOR_GH_PROXY=https://gh-proxy.org/ bash install-cn.sh --version 0.5.8`。
 
 
 ## 控制台预览
 
-内置 Web 控制台为单文件 SPA（内嵌进二进制，无需额外部署静态资源），设计目标是**高密度、低噪声的运维视图**：
-结构用线不用影、颜色只表达状态、数字等宽右对齐，一屏可读完当前防护态势。
+内置 Web 控制台是**单文件 SPA**（构建产物内嵌进二进制，无需部署任何静态资源），采用设计系统 v4「墨甲」：
+深色优先（浅色主题为「霜甲」），用**光的分层**（画布 / 凹陷 / 卡片 / 悬停 / 浮层）代替边框堆叠，
+**颜色只表达立场**（刃青 = 可交互 / 放行，红 = 被丢弃，琥珀 = 挑战 / 注意，玉绿 = 健康），
+数字一律等宽右对齐。导航按任务分为**指挥 / 调查 / 拦截 / 平台**四组，页面骨架统一为
+「标签页 + 工具条 + 批量条 + 表格 + 详情抽屉」。
 
-| 总览 | 访问控制 |
+| 总览 · 盾甲态势（攻击中） | 分析 · 流量与拦截趋势 |
 |---|---|
-| ![总览](docs/screenshots/console-overview.png) | ![访问控制](docs/screenshots/console-access.png) |
+| ![总览](docs/screenshots/console-overview.png) | ![分析](docs/screenshots/console-analytics.png) |
 
-| 防护模块 | 深色主题 |
+| 攻击事件 | 名单 · 黑名单 / 白名单 / IP 组 |
 |---|---|
-| ![防护模块](docs/screenshots/console-modules.png) | ![深色主题](docs/screenshots/console-dark.png) |
+| ![攻击事件](docs/screenshots/console-attacks.png) | ![名单](docs/screenshots/console-lists.png) |
+
+| 规则 · 端口 ACL / L7 指纹 | 防护项目 |
+|---|---|
+| ![规则](docs/screenshots/console-rules.png) | ![防护项目](docs/screenshots/console-orchestrate.png) |
+
+| 审计日志（哈希链校验） | 系统设置 · 主题与密度 |
+|---|---|
+| ![审计日志](docs/screenshots/console-audit.png) | ![设置](docs/screenshots/console-settings.png) |
+
+| 浅色主题「霜甲」 | 登录页 |
+|---|---|
+| ![浅色主题](docs/screenshots/console-overview-light.png) | ![登录](docs/screenshots/console-login.png) |
 
 控制台特性：
 
-- **总览**：PPS / DROP / 累计拦截 / 危险等级指标条（含迷你走势）、流量趋势（SVG 折线 + 悬停读数）、
-  XDP 挂载模式与挂载状态、Hub 连接、TOP 攻击源、拦截原因分布、模块开关、最近攻击事件。
-- **访问控制**：黑名单 / 白名单 / 端口 ACL 三个页签，支持原因与来源筛选、批量解除、清理已过期；
-  黑名单同时展示「首因 / 叠加原因」，便于定位真正的触发源。
-- **防护模块**：按分组展示全部模块，开关与参数写入运行时配置，无需重启。
-- **其他**：攻击事件（多选批量封禁）、包日志、审计日志、L7 指纹在线探测、防护项目、
-  GeoIP 与威胁情报、规则与 Hub、系统设置、登录页；浅色 / 深色双主题，`?theme=dark` 可覆盖。
-- 图表为手写 SVG 组件（无 ECharts），控制台单文件产物约 **271KB（gzip 91KB）**。
+- **总览**：一句话态势 + 入站 / 丢弃 / 拦截率三个大数字 + 流量清洗示意（入站 → 玄甲 → 放行 / 丢弃，
+  带宽随实时流量变化）；危险等级 ≥ L1 时顶栏出现威胁线；KPI 条、趋势图、拦截原因构成、TOP 攻击源、
+  防护模块、防护有效性、表项水位、最近事件流一屏读完。
+- **分析**：唯一回看页，15m / 1h / 6h / 24h / 7d / 30d 窗口（写进 URL 与总览共享），
+  拦截原因构成（按窗口增量）、TOP 来源、逐桶明细、CSV 导出。
+- **调查**：攻击事件（聚合 / 逐条、时间窗口、批量封禁、IP 画像抽屉）、包日志（ASCII / 十六进制首包）、
+  审计日志（操作 / 对象 / 结果、哈希链校验、SSE 推送）。
+- **拦截**：名单（黑名单 / 白名单 / IP 组 / 地域与 ASN / 情报源）、规则（端口 ACL / L7 指纹）、
+  防护项目（PASS / DROP / DEFEND，模块三态继承）。
+- **平台**：节点与 Hub、系统设置（防护默认值、运行参数、访问与令牌、告警通知、外观、实例信息）。
+- **交互**：⌘K / Ctrl+K 全局搜索（IPO 对象直达抽屉或封禁）、`g` 前缀跳页、`r` 刷新，
+  攻击事件里 `j/k` 移动、`x` 选择、`b` 封禁、`Enter` 详情；列表全部服务端分页。
+- **图表**：手写 SVG（无 ECharts），高波动数据按桶聚合 + 自适应平滑 + 包络带，低流量整数抖动不会糊成
+  「密集横线」；动效全部手写、零依赖，`prefers-reduced-motion` 下关闭。
+- 单文件产物约 **487KB（gzip 185KB，含内嵌 Geist 字体）**，运行时依赖只有 Vue 与 vue-router。
+
+### Hub 控制台
+
+`xuanarmor-hub` 自带独立控制台（`/` 与 `/login`，同样零构建单文件），与节点控制台共用 v4「墨甲」
+token：KPI（共享策略 / 接入节点 / 在线节点 / 审计链状态）、节点心跳、共享封禁策略搜索与原因筛选、
+解封二次确认、5s 自动刷新、Token 只存 sessionStorage。
+
+![Hub 控制台](docs/screenshots/hub-dashboard.png)
 
 ## 目录
 
@@ -112,6 +142,10 @@ curl -fsSL https://gh-proxy.org/https://raw.githubusercontent.com/BlkSword/XuanA
 
 ## 1. 项目概述
 
+> **v0.5.8（2026-12-06）**：控制台设计系统 v4「墨甲」（深色优先 / 浅色「霜甲」、五层表面、密度可调）、
+> 盾甲态势首屏、Hub 自带控制台同步改造、高波动折线图重做（抽稀 + 自适应平滑 + 包络带）、
+> 顶栏常驻搜索框收敛到 ⌘K，以及登录页 401 噪音与态势标题误判等一批修复。
+>
 > **v0.5.4（2026-11-15）**：控制台大数据量治理（服务端分页、gzip、降采样、表项水位告警）、
 > 新增 `xuanarmor tune` 内核收包调优、安装脚本主动检测 XDP 模式、控制台 Token 缩短为 12 位。
 >
@@ -269,8 +303,8 @@ sudo bash scripts/install.sh --build
 sudo xuanarmor upgrade --binary /path/to/new/xuanarmor --config /etc/xuanarmor/config.toml
 
 # 升级到指定版本；升级前自动备份到 /var/lib/xuanarmor/backup/<时间戳>/
-sudo bash scripts/install.sh --version 0.5.4
-sudo bash scripts/install.sh --version 0.5.4 --sha256 <官方 SHA256>
+sudo bash scripts/install.sh --version 0.5.8
+sudo bash scripts/install.sh --version 0.5.8 --sha256 <官方 SHA256>
 
 # 回滚到最近一次备份（或指定备份目录）
 sudo bash scripts/install.sh --rollback

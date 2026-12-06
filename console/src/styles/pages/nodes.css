@@ -1,0 +1,38 @@
+/* ==========================================================================
+   节点页（#/nodes）—— 只放这一页独有的排版细节，其余一律走 app.css 的组件类。
+   约定：选择器以 .page-nodes 开头；颜色 / 字号 / 间距 / 圆角只用 token。
+   ========================================================================== */
+
+/* 节点身份列：名称用主文本色，地址 / 版本 / 心跳走等宽，三级文本色分层 */
+.page-nodes .node-name {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.page-nodes .node-addr,
+.page-nodes .node-heart {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.page-nodes .node-ver {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  color: var(--text-3);
+}
+
+/* 空态独占整行：去掉单元格内边距，让 .empty 居中到卡片宽度 */
+.page-nodes .dt td.empty-cell {
+  padding: 0;
+}
+
+/* 行内动作里的图标按钮：复制地址 */
+.page-nodes .row-actions .btn svg {
+  color: var(--text-3);
+}
+
+.page-nodes .row-actions .btn:hover svg {
+  color: var(--text);
+}

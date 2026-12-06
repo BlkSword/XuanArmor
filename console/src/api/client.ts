@@ -152,7 +152,8 @@ function normalizeSeries(raw: unknown): SeriesPoint[] {
       const v = num(p[key])
       if (v > 0) reasons[key] = v
     }
-    const point: SeriesPoint = { t: ms, pps, dps: dropped, passed: Math.max(0, pps - dropped), dropped }
+    // 后端口径：pps = 放行包/秒，dps = 丢弃包/秒，入站 = pps + dps（见 timeseries.rs::record）。
+    const point: SeriesPoint = { t: ms, pps, dps: dropped, passed: pps, dropped }
     if (Object.keys(reasons).length) point.reasons = reasons
     return point
   })
@@ -191,7 +192,8 @@ function normalizePackets(raw: unknown): PacketSample[] {
   const list = Array.isArray(raw) ? raw : (asList(source.entries).length ? asList(source.entries) : asList(source.packets))
   return list.map((item, i) => {
     const e = asRaw(item)
-    const hex = typeof e.packet_hex === 'string' ? e.packet_hex : ''
+    // payload_hex / payload_bytes 是旧字段名：兼容读取，避免老版本后端或测试夹具的原始字节在表格里变成「—」。
+    const hex = typeof e.packet_hex === 'string' ? e.packet_hex : typeof e.payload_hex === 'string' ? e.payload_hex : ''
     const ascii = typeof e.ascii_preview === 'string' ? e.ascii_preview : ''
     return {
       id: str(e.id) || `pkt-${num(e.timestamp_ns)}-${i}`,
@@ -209,7 +211,7 @@ function normalizePackets(raw: unknown): PacketSample[] {
       ttl: num(e.ttl) || undefined,
       ip_hdr_len: num(e.ip_hdr_len) || undefined,
       rule: str(e.rule) || undefined,
-      sample_bytes: num(e.sample_bytes) || undefined,
+      sample_bytes: num(e.sample_bytes ?? e.payload_bytes) || undefined,
     }
   })
 }

@@ -26,7 +26,9 @@ import paramiko
 # 远程测试机地址，通过环境变量配置，避免把真实 IP/用户名提交到仓库。
 HOST = os.environ.get("XUANARMOR_REMOTE_HOST", "127.0.0.1")
 USER = os.environ.get("XUANARMOR_REMOTE_USER", "root")
-REMOTE_DIR = "/tmp/xuanarmor-sync"
+# 目标目录可用环境变量覆盖：部署机的工作副本在 /srv/xuanarmor/repo，
+# 开发草稿默认仍用 /tmp/xuanarmor-sync。
+REMOTE_DIR = os.environ.get("XUANARMOR_REMOTE_DIR", "/tmp/xuanarmor-sync")
 LOCAL_DIR = os.path.dirname(os.path.abspath(__file__))
 
 

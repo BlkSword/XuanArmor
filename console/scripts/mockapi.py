@@ -15,7 +15,8 @@ APP_BYTES = open(APP, "rb").read()
 
 STATS = {
     "xdp_attached": True, "xdp_mode": "generic",
-    "total_packets": 3284915204, "total_passed": 3271006118, "total_dropped": 13909086,
+    # total_dropped ≥ 各模块计数器之和（差额是端口 ACL 等没有独立计数器的规则）
+    "total_packets": 3284915204, "total_passed": 3270470196, "total_dropped": 14445008,
     "current_pps": 1482310, "current_dps": 86420, "blacklist_blocked": 9812443,
     "rate_limited": 1204880, "syn_flood_blocked": 1876442, "l7_blocked": 344902,
     "adaptive_blocked": 18220, "udp_flood_blocked": 12, "icmp_flood_blocked": 15,
@@ -24,7 +25,7 @@ STATS = {
     "port_rate_blocked": 512304, "fragment_blocked": 23618,
     "tcp_rst_sent": 0,
     "tcp_rst_fail": 0, "tcp_rst_attempt": 0, "tcp_dropped": 11920446,
-    "udp_dropped": 1502331, "icmp_dropped": 486309, "other_dropped": 0,
+    "udp_dropped": 1502331, "icmp_dropped": 486309, "other_dropped": 535922,
     "top_attackers": [{"ip": "203.0.113.9", "count": 9812443}, {"ip": "198.51.100.7", "count": 1204880}],
     "top_ports": [{"port": 80, "count": 8120000}, {"port": 443, "count": 3040000}],
     "trust_trusted": 12402, "trust_neutral": 1204, "trust_suspicious": 388,

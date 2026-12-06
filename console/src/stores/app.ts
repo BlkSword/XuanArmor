@@ -73,13 +73,25 @@ function storedRole(): Role {
   }
 }
 
+export type ThemePref = 'system' | 'light' | 'dark'
+/** 默认深色（墨甲）；旧值 'system' / 'light' / 'dark' 继续有效。 */
+function storedTheme(): ThemePref {
+  try {
+    const v = localStorage.getItem('xuanarmor-theme')
+    return v === 'system' || v === 'light' || v === 'dark' ? v : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
 export const store = reactive({
   stats: null as Stats | null,
   series: [] as SeriesPoint[],
   loading: true,
   lastUpdated: 0,
   autoRefresh: true,
-  theme: localStorage.getItem('xuanarmor-theme') || 'system',
+  /** 主题：默认深色（墨甲）；用户可在设置里改为跟随系统 / 浅色。 */
+  theme: storedTheme(),
   /** 访问令牌角色（v0.5.0 RBAC-lite）：admin 可写，readonly 只读。 */
   role: storedRole(),
 })
@@ -214,13 +226,16 @@ export async function refresh(force = false) {
 }
 
 const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null
+/** 解析后的实际主题（dark / light），顶栏图标等需要「当前到底是哪个」的地方用。 */
+export const resolvedTheme = ref<'dark' | 'light'>('dark')
 
 /** 把 system 解析成真实主题后写入 data-theme，CSS 只需 light/dark 两套。 */
 export function initTheme() {
   const override = new URLSearchParams(location.search).get('theme')
   const wanted = override === 'dark' || override === 'light' ? override : store.theme
-  const resolved = wanted === 'system' ? (themeMedia?.matches ? 'dark' : 'light') : wanted
+  const resolved: 'dark' | 'light' = wanted === 'system' ? (themeMedia?.matches ? 'dark' : 'light') : wanted
   document.documentElement.dataset.theme = resolved
+  resolvedTheme.value = resolved
   window.dispatchEvent(new Event('xuanarmor:theme'))
 }
 
@@ -230,50 +245,34 @@ if (themeMedia) {
 }
 
 /**
- * 配色方案预览（2026-11-28）：?palette=teal|lime|mono。
- * 只写 data-palette，不进 localStorage、不改主题，去掉参数即回到默认色板。
- * 三个方案共用 B 方向的骨架，只有色相与中性色温不同。
+ * 界面密度（v4）：标准 / 紧凑。只改 --row-h / --cell-px / --card-pad / --page-py 四个变量，
+ * 组件不动；写 localStorage，?density=compact 可临时覆盖（只影响当前页面）。
  */
-export const PALETTES = ['teal', 'lime', 'mono', 'classic'] as const
-export type Palette = (typeof PALETTES)[number]
-export const PALETTE_LABEL: Record<Palette, string> = {
-  teal: '冷灰 · 电光青',
-  lime: '午夜 · 酸绿',
-  mono: '石墨 · 信号红',
-  classic: '经典蓝（v2）',
-}
-const PALETTE_KEY = 'xuanarmor-palette'
-function storedPalette(): Palette {
-  const v = localStorage.getItem(PALETTE_KEY)
-  return v && (PALETTES as readonly string[]).includes(v) ? (v as Palette) : 'teal'
-}
-export const palette = ref<Palette>(storedPalette())
-
-function applyPalette(next: Palette) {
-  const el = document.documentElement
-  // classic 回到 v2 原始蓝：移除属性，让 :root 默认 token 生效
-  if (next === 'classic') delete el.dataset.palette
-  else el.dataset.palette = next
-}
-
-/** 切换配色：写 localStorage + 立即生效；?palette= 仍可临时覆盖（只影响当前页面）。 */
-export function setPalette(next: Palette) {
-  palette.value = next
-  applyPalette(next)
-  try { localStorage.setItem(PALETTE_KEY, next) } catch { /* 隐私模式忽略 */ }
-}
-
-export function initPalette() {
-  const wanted = new URLSearchParams(location.search).get('palette')
-  if (wanted === 'classic') {
-    delete document.documentElement.dataset.palette
-    return
+export type Density = 'default' | 'compact'
+const DENSITY_KEY = 'xuanarmor-density'
+function storedDensity(): Density {
+  try {
+    return localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'default'
+  } catch {
+    return 'default'
   }
-  if (wanted && (PALETTES as readonly string[]).includes(wanted)) {
-    applyPalette(wanted as Palette)
-    return
-  }
-  applyPalette(storedPalette())
+}
+export const density = ref<Density>(storedDensity())
+
+function applyDensity(next: Density) {
+  document.documentElement.dataset.density = next
+}
+
+/** 切换密度：写 localStorage + 立即生效；?density= 仍可临时覆盖（只影响当前页面）。 */
+export function setDensity(next: Density) {
+  density.value = next
+  applyDensity(next)
+  try { localStorage.setItem(DENSITY_KEY, next) } catch { /* 隐私模式忽略 */ }
+}
+
+export function initDensity() {
+  const wanted = new URLSearchParams(location.search).get('density')
+  applyDensity(wanted === 'compact' ? 'compact' : storedDensity())
 }
 
 /** 主题显式设置（设置页用），与右上角循环切换共用持久化键。 */
@@ -282,7 +281,7 @@ export function setTheme(next: 'system' | 'light' | 'dark') {
   try { localStorage.setItem('xuanarmor-theme', next) } catch { /* 忽略 */ }
   initTheme()
 }
-initPalette()
+initDensity()
 export function cycleTheme() {
   store.theme = store.theme === 'system' ? 'light' : store.theme === 'light' ? 'dark' : 'system'
   localStorage.setItem('xuanarmor-theme', store.theme)

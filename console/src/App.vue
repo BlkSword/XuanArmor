@@ -6,13 +6,19 @@ import SlideDrawer from './components/SlideDrawer.vue'
 import ModalDialog from './components/ModalDialog.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import ToastHost from './components/ToastHost.vue'
-import { checkUpdate, commandOpen, initTheme, pushLiveAudit, refresh, setRole, store } from './stores/app'
+import { checkUpdate, commandOpen, danger, initTheme, pushLiveAudit, refresh, setRole, store } from './stores/app'
+import BrandLogo from './components/BrandLogo.vue'
 import { api, normalizeAudit } from './api/client'
 import { closeDrawer, drawer } from './stores/ui'
 import { useRoute, useRouter } from 'vue-router'
 
 const sidebarOpen = ref(false)
 const ready = ref(!location.protocol.startsWith('http'))
+/** 内容区滚动后给顶栏加一层阴影（深度提示，不抢注意力） */
+const scrolled = ref(false)
+function onScroll(e: Event) {
+  scrolled.value = (e.target as HTMLElement).scrollTop > 6
+}
 const router = useRouter()
 const route = useRoute()
 const isLogin = computed(() => route.path === '/login')
@@ -59,30 +65,69 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault()
     commandOpen.value = true
   } else if (!typing && e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
-    refresh(true)
+    if (authed) refresh(true)
   }
 }
 
+/** 已确认认证（静态预览视为已认证）。未认证时不拉业务数据、不开轮询，登录页零业务请求。 */
+let authed = false
+
 async function bootstrapAuth() {
-  if (!location.protocol.startsWith('http')) { ready.value = true; return }
+  // 静态预览（file://，走 mock 数据）：没有认证可查，但仍然要立刻拉一次数据，
+  // 否则首屏会空到第一次轮询（空闲时 10s）才出数字。
+  if (!location.protocol.startsWith('http')) {
+    authed = true
+    ready.value = true
+    refresh()
+    schedulePoll()
+    return
+  }
+  let role: Awaited<ReturnType<typeof api.authCheck>> = null
   try {
     // v0.5.0：/api/auth/check 返回 JSON 角色（admin / readonly），未认证返回 null。
-    const role = await api.authCheck()
-    const hash = location.hash || '#/'
-    if (role) {
-      setRole(role)
-      if (hash === '#/' || hash.startsWith('#/login')) router.replace('/overview')
-    } else if (!hash.startsWith('#/login')) {
-      router.replace('/login')
-    }
+    role = await api.authCheck()
   } catch { /* static preview / demo mode */ }
+  authed = !!role
+  if (role) setRole(role)
+
+  const hash = location.hash || '#/'
+  const onLoginHash = hash.startsWith('#/login')
+  if (authed) {
+    if (hash === '#/' || onLoginHash) await router.replace('/overview')
+  } else if (!onLoginHash) {
+    // 未认证：**先**等路由落回登录页，再解除 boot 占位。否则 ready 先变 true 会让
+    // 总览闪挂一帧，并发出 7 个必然 401 的请求（控制台满屏错误、服务端白挨一轮限流）。
+    await router.replace('/login')
+  }
   ready.value = true
+  if (!authed) return
   refresh()
+  // 已认证且直接落在控制台页面时（hash 没变化、不会触发路由 watch），这里补一次连接
+  ensureAuditStream()
+  schedulePoll()
+  checkUpdate()
+  updateTimer = window.setInterval(checkUpdate, 30 * 60 * 1000)
 }
 
 // 审计 SSE：断线后按 3s→30s 退避重连（此前 onerror 直接关闭，网络抖动后实时流永久失效）。
+// 只在已登录（非 /login）时连接：未登录时 /api/audit/stream 必然 401，
+// 既刷控制台错误，也会让登录页误显示「实时」状态。
 let sseRetryTimer: number | undefined
 let sseRetryDelay = 3000
+let sseOpen = false
+function closeAuditStream() {
+  if (sseRetryTimer) { window.clearTimeout(sseRetryTimer); sseRetryTimer = undefined }
+  es?.close()
+  es = undefined
+  sseOpen = false
+}
+function ensureAuditStream() {
+  if (!location.protocol.startsWith('http')) return
+  if (route.path === '/login' || !ready.value) return
+  if (sseOpen) return
+  sseOpen = true
+  connectAuditStream()
+}
 function connectAuditStream() {
   try {
     es = new EventSource('/api/audit/stream')
@@ -100,6 +145,7 @@ function connectAuditStream() {
       if (sseRetryTimer) window.clearTimeout(sseRetryTimer)
       sseRetryTimer = window.setTimeout(() => {
         sseRetryTimer = undefined
+        if (!sseOpen) return
         connectAuditStream()
       }, sseRetryDelay)
       sseRetryDelay = Math.min(sseRetryDelay * 2, 30000)
@@ -128,9 +174,14 @@ function pollInterval(): number {
 
 /** 递归 setTimeout 而非 setInterval：每轮按最新数据重新决定下一次间隔。 */
 let pollTimer: number | undefined
+/** 停止轮询（退出登录 / 停在登录页时调用；否则会以未认证身份每 10s 发一轮 401）。 */
+function stopPoll() {
+  if (pollTimer) window.clearTimeout(pollTimer)
+  pollTimer = undefined
+}
 function schedulePoll(delay = pollInterval()) {
   if (pollTimer) window.clearTimeout(pollTimer)
-  if (!delay) { pollTimer = undefined; return }
+  if (!authed || !delay) { pollTimer = undefined; return }
   pollTimer = window.setTimeout(async () => {
     await refresh()
     schedulePoll()
@@ -143,21 +194,33 @@ function onVisibilityChange() {
     return
   }
   // 回到前台：立刻拉一次，再恢复自适应节奏
+  if (!authed) return
   refresh().finally(() => schedulePoll())
 }
 
 onMounted(() => {
-  checkUpdate()
-  updateTimer = window.setInterval(checkUpdate, 30 * 60 * 1000)
   initTheme()
+  // 认证结果出来之前不发任何业务请求：登录页只做 authCheck，轮询/SSE/版本检测都在
+  // 认证通过后由 bootstrapAuth 启动（登录页刷 401 的错误此前会塞满控制台）。
   bootstrapAuth()
-  schedulePoll()
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('keydown', onKey)
   window.addEventListener('xuanarmor:saved', onSaved)
-  // Live audit stream is only useful when the console is served by XuanArmor.
-  if (location.protocol.startsWith('http')) connectAuditStream()
 })
+// 路由变化：登录页停轮询 + 断开实时流，进入控制台再建立（退出登录后不再 401 重试）
+watch(() => route.path, (path) => {
+  if (path === '/login') {
+    authed = false
+    stopPoll()
+    closeAuditStream()
+    return
+  }
+  if (authed) {
+    ensureAuditStream()
+    schedulePoll()
+  }
+})
+
 onBeforeUnmount(() => {
   if (pollTimer) window.clearTimeout(pollTimer)
   document.removeEventListener('visibilitychange', onVisibilityChange)
@@ -170,15 +233,40 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <!-- logo 渐变：全文档共享一组 id，BrandLogo / 登录页 / 态势卡都引用它们 -->
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="xaHex" x1="58" y1="20" x2="198" y2="238" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#0B1C33" /><stop offset="0.55" stop-color="#0C2B4A" /><stop offset="1" stop-color="#081426" />
+      </linearGradient>
+      <linearGradient id="xaEdge" x1="58" y1="22" x2="200" y2="234" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#67E8F9" /><stop offset="0.5" stop-color="#38BDF8" /><stop offset="1" stop-color="#2563EB" />
+      </linearGradient>
+      <linearGradient id="xaBladeA" x1="64" y1="64" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#E0F7FF" /><stop offset="0.5" stop-color="#7DD3FC" /><stop offset="1" stop-color="#38BDF8" />
+      </linearGradient>
+      <linearGradient id="xaBladeB" x1="192" y1="64" x2="64" y2="192" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#38BDF8" /><stop offset="0.55" stop-color="#2563EB" /><stop offset="1" stop-color="#1D4ED8" />
+      </linearGradient>
+      <radialGradient id="xaGlow" cx="0.5" cy="0.42" r="0.55">
+        <stop offset="0" stop-color="#67E8F9" stop-opacity="0.30" /><stop offset="1" stop-color="#67E8F9" stop-opacity="0" />
+      </radialGradient>
+    </defs>
+  </svg>
+
   <div v-if="!ready" class="login-page">
-    <div class="muted">正在验证访问令牌…</div>
+    <div class="boot">
+      <BrandLogo :size="56" />
+      <div class="muted">正在验证访问令牌…</div>
+    </div>
   </div>
   <router-view v-else-if="isLogin" />
-  <div v-else class="app-shell">
+  <div v-else class="app-shell" :class="{ threat: danger > 0 }">
+    <div v-if="sidebarOpen" class="side-scrim" @click="sidebarOpen = false"></div>
     <SideNav :open="sidebarOpen" @navigate="sidebarOpen = false" />
     <div class="main">
-      <TopBar @toggle-sidebar="sidebarOpen = !sidebarOpen" />
-      <main class="content">
+      <TopBar :scrolled="scrolled" @toggle-sidebar="sidebarOpen = !sidebarOpen" />
+      <main class="content" @scroll.passive="onScroll">
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
             <component :is="Component" />
@@ -194,6 +282,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-.fade-enter-active, .fade-leave-active { transition: opacity 0.12s ease; }
+.fade-enter-active, .fade-leave-active { transition: opacity var(--dur-1) var(--ease-out); }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+.boot { display: flex; flex-direction: column; align-items: center; gap: 16px; font-size: 12.5px; animation: xa-fade var(--dur-3) var(--ease-out) both; }
+.side-scrim { position: fixed; inset: 0; z-index: 25; background: var(--scrim); }
 </style>

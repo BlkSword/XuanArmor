@@ -31,9 +31,16 @@ sync*.log
 /dist
 console/node_modules
 console/dist
+console/.v4-*
 
 # 内部审阅/规划文档：仅本地保留，避免把缺陷清单与整改计划提交到仓库
 docs/review-issues-*.md
 
 # 说明：docs/、AGENTS.md、ROADMAP.md 都会被 Git 跟踪，
 # 不要再加入忽略列表，否则新增文档会被静默漏提交。
+
+# 本地自检截图（体积大，不入库；README 用图在 docs/screenshots/）
+console/design-preview/v4/
+console/design-preview/live/
+console/design-preview/live-v4/
+console/design-preview/hub/

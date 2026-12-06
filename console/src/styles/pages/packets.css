@@ -1,0 +1,47 @@
+/* ==========================================================================
+   包日志页独有布局 —— 只用 app.css 的 token，不写色值 / 不造组件
+   选择器一律以 .page-packets 开头
+   ========================================================================== */
+
+/* 原始字节预览：单行省略，hex 起始字节始终可见（完整内容在 title 与抽屉里） */
+.page-packets .pkt-preview {
+  display: block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 已生效的筛选条件：chip 行 + 重置 */
+.page-packets .filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px var(--card-pad);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.page-packets .filter-bar .btn {
+  margin-left: auto;
+}
+
+/* 工具条里的两个下拉：协议 / 动作等宽，视觉上成对 */
+.page-packets .toolbar .ui-select {
+  width: 124px;
+}
+
+/* 表格首列时间与末列操作贴卡片内边距（app.css 已处理），这里只补空态的呼吸 */
+.page-packets .pkt-empty {
+  padding: 26px 16px;
+}
+
+/* 窄屏：预览列收窄，保证表格在 1280 宽下不出现横向滚动 */
+@media (max-width: 1340px) {
+  .page-packets .pkt-preview {
+    max-width: 200px;
+  }
+}
+
+/* 页脚补充说明（协议筛选作用于本页） */
+.page-packets .foot-note {
+  color: var(--text-3);
+}

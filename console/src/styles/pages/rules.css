@@ -1,0 +1,31 @@
+/* ==========================================================================
+   规则页（RulesView）—— 页面独有布局
+   规则：选择器一律以页面根类 .page-rules 开头；只用 app.css 的角色 token，不写色值。
+   ========================================================================== */
+
+/* 可编辑表格：序号列定宽，下拉与输入不再撑满单元格 */
+.page-rules .dt .col-idx { width: 52px; }
+.page-rules .dt .ui-select { width: 148px; }
+.page-rules .dt .input { max-width: 200px; }
+
+/* 工具条右侧的容量条 */
+.page-rules .toolbar .progress.cap { width: 120px; flex: none; }
+
+/* 空态里的下一步动作 */
+.page-rules .empty-action { margin-top: var(--s2); }
+
+/* L7 指纹：左表格 + 右在线探测（原 <style scoped> 迁入，改为全局 + 页面根类前缀） */
+.page-rules .l7-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
+.page-rules .l7-body > .table-wrap { border-right: 1px solid var(--line-subtle); }
+.page-rules .probe { padding: var(--s4) var(--card-pad); min-width: 0; }
+.page-rules .probe-grid { margin-top: var(--s3); }
+.page-rules .probe-hint {
+  margin-top: var(--s3);
+  color: var(--text-3);
+  font-size: var(--fs-label);
+  line-height: 1.6;
+}
+@media (max-width: 1180px) {
+  .page-rules .l7-body { grid-template-columns: minmax(0, 1fr); }
+  .page-rules .l7-body > .table-wrap { border-right: 0; border-bottom: 1px solid var(--line-subtle); }
+}

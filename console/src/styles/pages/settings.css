@@ -1,0 +1,123 @@
+/* ==========================================================================
+   设置页（#/settings）—— 只放这一页独有的排版细节，其余一律走 app.css 的组件类。
+   约定：选择器以 .page-settings 开头；颜色 / 字号 / 间距 / 圆角只用 token。
+   ========================================================================== */
+
+/* 页签在页面里（不在卡片里）：去掉 .tabs 自带的 12px 左内边距，与页头标题左对齐 */
+.page-settings > .tabs {
+  padding: 0;
+}
+
+/* 页签内容：切页签时整体淡入（<Transition name="fade" mode="out-in">） */
+.page-settings .tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+/* 卡片内的小字说明（替代行内 style）；作为卡片正文第一个元素时不需要上间距 */
+.page-settings .card-note {
+  margin-top: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  line-height: 1.65;
+}
+
+.page-settings .card-note:first-child {
+  margin-top: 0;
+}
+
+/* 设置行下方的表单栅格：与上一行留出呼吸 */
+.page-settings .fields-row {
+  margin-top: 12px;
+}
+
+/* 只读输入（当前值 / 会话凭据）：保持等宽，但降到次要文本色，不与可编辑项抢注意力 */
+.page-settings .input[readonly] {
+  color: var(--text-2);
+}
+
+/* ── 全局防御模块：模块卡 ── */
+.page-settings .module-grid {
+  padding: var(--card-pad);
+}
+
+.page-settings .mc-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.page-settings .mc-group {
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+.page-settings .mc-nostat {
+  font-size: var(--fs-label);
+  color: var(--text-3);
+}
+
+.page-settings .mod-id {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+/* ── 访问与令牌 ── */
+.page-settings .token-reset {
+  margin-top: 12px;
+}
+
+.page-settings .token-create {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px var(--card-pad) var(--card-pad);
+  border-top: 1px solid var(--line-subtle);
+}
+
+/* 一次性密钥：凹陷底 + 等宽，提示「仅显示一次」 */
+.page-settings .token-secret {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.page-settings .token-secret code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  color: var(--text);
+  word-break: break-all;
+}
+
+.page-settings .token-secret .btn {
+  margin-left: auto;
+}
+
+/* ── 告警通知：危险信号 ── */
+.page-settings .danger-label {
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+.page-settings .danger-value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-hero-title);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+/* ── 表格里的空态：独占整行，去掉单元格内边距让 .empty 居中到卡片宽度 ── */
+.page-settings .dt td.empty-cell {
+  padding: 0;
+}

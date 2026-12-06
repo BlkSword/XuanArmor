@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import '../styles/pages/orchestrate.css'
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import PanelCard from '../components/PanelCard.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { api } from '../api/client'
 import { store, toast } from '../stores/app'
 import { openModal } from '../stores/ui'
 import type { ModuleState, ProtectionProject } from '../api/types'
+
+const router = useRouter()
 
 /* ── 防护项目（v0.5.8 卡片工作台） ───────────────────────────
  * 全局模块开关已移到「设置 › 防护默认值」，本页只负责"哪个入口用哪套策略"。
@@ -69,6 +73,14 @@ function globalOn(key: string): boolean {
   const m = modules.value.find((x) => x.id === key)
   return m ? m.enabled : true
 }
+/** 全局模块对象（仅用于展示真实名称；开关判定仍走 globalOn，语义不变）。 */
+function globalModule(key: string): ModuleState | undefined {
+  return modules.value.find((x) => x.id === key)
+    || (key === 'syn_flood' ? modules.value.find((x) => x.id === 'syn_proxy') : undefined)
+}
+function globalModuleName(key: string): string {
+  return globalModule(key)?.name || moduleLabel(key)
+}
 function inherits(p: ProtectionProject): boolean {
   return p.enabled_modules.length === 0
 }
@@ -94,10 +106,10 @@ async function resetToGlobal(p: ProtectionProject) {
   toast('已恢复跟随全局', p.name, 'ok')
 }
 
-/** 目标摘要：精确 IP/CIDR 列表，或「任意目标」。 */
+/** 目标摘要：精确 IP/CIDR 列表，或「所有目标」。 */
 function targetSummary(p: ProtectionProject): string {
   const list = (p.target_ips || []).filter((t) => !['*', 'any', '0.0.0.0/0'].includes(t))
-  if (!list.length) return '任意目标'
+  if (!list.length) return '所有目标'
   return list.length <= 2 ? list.join(', ') : list.slice(0, 2).join(', ') + ' +' + (list.length - 2)
 }
 
@@ -109,32 +121,57 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page page-orchestrate">
     <div class="page-head">
-      <div class="page-title">防护项目</div>
-      <div class="page-meta">
-        {{ projects.length }} 个项目 · DEFEND {{ defendCount }} / DROP {{ dropCount }} / PASS {{ passCount }}
+      <div>
+        <h1 class="page-title">防护项目</h1>
+        <div class="page-meta">
+          <span>{{ projects.length }} 个项目</span>
+          <span>·</span>
+          <span class="pill no-dot accent">DEFEND {{ defendCount }}</span>
+          <span class="pill no-dot danger">DROP {{ dropCount }}</span>
+          <span class="pill no-dot ok">PASS {{ passCount }}</span>
+        </div>
       </div>
       <div class="page-actions">
-        <button class="btn btn-sm" @click="openModal('新增防护项目', 'project')">新增项目</button>
-        <button class="btn btn-primary btn-sm" @click="saveProjects">保存</button>
+        <button class="btn btn-sm" @click="openModal('新增防护项目', 'project')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          新增项目
+        </button>
+        <button class="btn btn-primary btn-sm" @click="saveProjects">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7" /></svg>
+          保存
+        </button>
       </div>
     </div>
 
     <PanelCard flush>
-      <div v-if="projects.length" class="proj-grid">
+      <!-- 全局模块默认值：继承态 chip 跟随这里，列出来才看得到「跟随全局」到底跟了什么 -->
+      <div class="toolbar">
+        <span class="muted">全局模块默认值</span>
+        <span
+          v-for="m in MODULES"
+          :key="m.key"
+          class="pill no-dot"
+          :class="globalOn(m.key) ? 'ok' : ''"
+          :title="m.hint + ' · 继承态 chip 跟随此开关'"
+        >{{ globalModuleName(m.key) }}</span>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost btn-sm" @click="router.push('/settings?tab=guard')">设置 › 防护默认值</button>
+      </div>
+
+      <TransitionGroup v-if="projects.length" name="rise" tag="div" class="proj-grid">
         <div v-for="p in projects" :key="p.name" class="proj-card" :class="{ off: !p.enabled }">
           <div class="pc-head">
             <div class="pc-name" :title="p.name">{{ p.name }}</div>
-            <span class="state" :class="tone(p.action)">
-              <span class="dot" :class="tone(p.action)"></span>{{ p.action.toUpperCase() }}
-            </span>
-            <ToggleSwitch :model-value="p.enabled" @update:model-value="(v: boolean) => toggleProject(p, v)" />
+            <span class="pill" :class="tone(p.action)">{{ p.action.toUpperCase() }}</span>
+            <span class="spacer"></span>
+            <ToggleSwitch :model-value="p.enabled" :label="p.name + ' 启用'" @update:model-value="(v: boolean) => toggleProject(p, v)" />
           </div>
           <div class="pc-match">
-            <span class="mono">{{ p.protocol.toUpperCase() }} · {{ p.dport }}</span>
-            <span class="muted">→</span>
-            <span class="mono muted">{{ targetSummary(p) }}</span>
+            <span class="mono">{{ p.protocol.toUpperCase() }} :{{ p.dport }}</span>
+            <span class="arrow">→</span>
+            <span class="mono">{{ targetSummary(p) }}</span>
           </div>
           <div v-if="p.description" class="pc-desc">{{ p.description }}</div>
 
@@ -143,17 +180,21 @@ onMounted(() => {
               v-for="m in MODULES"
               :key="m.key"
               class="chip-btn"
-              :class="{ on: moduleLit(p, m.key), inherit: moduleState(p, m.key).startsWith('inherit') }"
+              :class="{
+                on: moduleLit(p, m.key),
+                inherit: moduleState(p, m.key).startsWith('inherit'),
+                off: !moduleLit(p, m.key),
+              }"
               :title="m.hint + (moduleState(p, m.key).startsWith('inherit') ? '（跟随全局）' : '（自定义）')"
               @click="toggleModuleOf(p, m.key)"
             >{{ m.label }}</button>
           </div>
-          <div v-else class="pc-mods muted" style="font-size: 11.5px">
+          <div v-else class="pc-mods muted">
             {{ p.action === 'drop' ? '命中即丢弃，不经过任何模块' : '命中即放行，跳过后续所有检测' }}
           </div>
 
           <div class="pc-foot">
-            <span class="muted" style="font-size: 11px">
+            <span class="pc-foot-note">
               <template v-if="p.action !== 'defend'">
                 {{ p.action === 'drop' ? '命中即丢弃' : '命中即放行' }}
               </template>
@@ -171,10 +212,15 @@ onMounted(() => {
             </div>
           </div>
         </div>
-      </div>
-      <div v-else class="empty" style="padding: 40px 0">
+      </TransitionGroup>
+
+      <div v-else class="empty empty-proj">
+        <div class="glyph">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM9 14h6v6H9zM10 7h4M12 10v4" /></svg>
+        </div>
         <div class="title">暂无防护项目</div>
         未配置时所有流量走全局模块；点右上角「新增项目」添加
+        <button class="btn btn-sm empty-action" @click="openModal('新增防护项目', 'project')">新增项目</button>
       </div>
 
       <div class="panel-note">

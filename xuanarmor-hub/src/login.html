@@ -1,45 +1,530 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>登录 · XuanArmor Hub</title>
-  <style>
-    :root { --text:#111; --muted:#666; --border:#e5e5e5; --bg:#fafafa; --primary:#2563eb; --danger:#dc2626; }
-    @media (prefers-color-scheme: dark) {
-      :root { --text:#eee; --muted:#999; --border:#333; --bg:#111; --primary:#3b82f6; --danger:#f87171; }
-    }
-    * { box-sizing: border-box; }
-    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-    .box { width:100%; max-width:360px; padding:40px 24px; }
-    h1 { font-size:20px; margin:0 0 6px; }
-    p { margin:0 0 24px; color:var(--muted); font-size:14px; }
-    label { display:block; font-size:13px; margin-bottom:6px; color:var(--muted); }
-    input { width:100%; padding:10px 12px; font-size:14px; border:1px solid var(--border); border-radius:5px; background:transparent; color:var(--text); outline:none; }
-    input:focus { border-color:var(--primary); }
-    button { width:100%; margin-top:18px; padding:10px 14px; font-size:14px; font-weight:600; color:#fff; background:var(--primary); border:none; border-radius:5px; cursor:pointer; }
-    .error { display:none; margin-top:14px; padding:10px 12px; font-size:13px; color:var(--danger); border:1px solid var(--danger); border-radius:5px; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · XuanArmor Hub</title>
+<link rel="icon" href="data:,">
+<style>
+/* ==========================================================================
+   XuanArmor Hub 登录页 —— 与主控制台登录页同一套 v4「墨甲」语言：
+   左品牌面（logo + 一句话主张 + 三条能力）+ 右登录卡；深色默认，浅色「霜甲」。
+   单文件、零构建、零外链。
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+  --bg: #070A10;
+  --sunken: #0A0E15;
+  --surface: #0D121B;
+  --surface-2: #131A25;
+  --surface-3: #1A2330;
+  --overlay: #101722;
+
+  --line-subtle: rgba(148, 163, 184, 0.08);
+  --border: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.26);
+
+  --text: #EAF1F8;
+  --text-2: #A7B4C4;
+  --text-3: #7C8A9C;
+
+  --accent: #38BDF8;
+  --accent-hover: #7DD3FC;
+  --accent-soft: rgba(56, 189, 248, 0.12);
+  --accent-line: rgba(56, 189, 248, 0.34);
+  --on-accent: #04121F;
+
+  --danger: #FF6B5E;
+  --danger-soft: rgba(255, 107, 94, 0.12);
+  --danger-line: rgba(255, 107, 94, 0.30);
+
+  --btn-primary-bg: var(--accent);
+  --btn-primary-fg: var(--on-accent);
+  --btn-primary-bg-hover: var(--accent-hover);
+
+  --font-sans: "Geist", "HarmonyOS Sans SC", "MiSans", "PingFang SC",
+    "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
+    system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", Menlo,
+    Consolas, "Microsoft YaHei UI", monospace;
+
+  --fs-h1: 22px;
+  --fs-body: 13px;
+  --fs-label: 11.5px;
+  --fs-micro: 11px;
+  --fs-mono: 12.5px;
+
+  --radius-card: 12px;
+  --radius: 8px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 0 0 1px var(--border), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0) 38%);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 280ms;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F4F6F9;
+  --sunken: #F1F4F8;
+  --surface: #FFFFFF;
+  --surface-2: #F3F6FA;
+  --surface-3: #E9EEF4;
+  --overlay: #FFFFFF;
+
+  --line-subtle: rgba(15, 23, 42, 0.06);
+  --border: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.18);
+
+  --text: #0B1220;
+  --text-2: #46536A;
+  --text-3: #5B6B80;
+
+  --accent: #0369A1;
+  --accent-hover: #075985;
+  --accent-soft: rgba(2, 132, 199, 0.10);
+  --accent-line: rgba(2, 132, 199, 0.30);
+  --on-accent: #FFFFFF;
+
+  --danger: #C8281C;
+  --danger-soft: rgba(200, 40, 28, 0.08);
+  --danger-line: rgba(200, 40, 28, 0.26);
+
+  --btn-primary-bg: #0B1220;
+  --btn-primary-fg: #FFFFFF;
+  --btn-primary-bg-hover: #1C2536;
+
+  --shadow-card: 0 0 0 1px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.05);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0));
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+input { font: inherit; }
+h1, h2, p { margin: 0; }
+svg { display: block; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+[hidden] { display: none !important; }
+
+.mono { font-family: var(--font-mono); font-size: var(--fs-mono); font-variant-numeric: tabular-nums; }
+code {
+  font-family: var(--font-mono); font-size: 11px;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line-subtle);
+  color: var(--text-2);
+}
+
+/* ------------------------------------------------------------------ 分栏 */
+.login {
+  min-height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 460px);
+  background: var(--bg);
+  animation: xa-fade var(--dur-3) var(--ease-out) both;
+}
+.login-brand {
+  position: relative; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: 56px 64px;
+  border-right: 1px solid var(--line-subtle);
+  background:
+    radial-gradient(110% 90% at 0% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 55%),
+    radial-gradient(90% 80% at 100% 100%, rgba(37, 99, 235, 0.14), transparent 60%),
+    var(--sunken);
+}
+.login-brand::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.22) 1px, transparent 0);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(80% 70% at 30% 30%, #000, transparent 75%);
+  mask-image: radial-gradient(80% 70% at 30% 30%, #000, transparent 75%);
+}
+html[data-theme="light"] .login-brand::after {
+  background-image: radial-gradient(circle at 1px 1px, rgba(15, 23, 42, 0.18) 1px, transparent 0);
+}
+.login-brand > * { position: relative; z-index: 1; }
+.login-logo { display: flex; align-items: center; gap: 12px; font-size: 15px; font-weight: 600; color: var(--text); }
+.login-logo svg { width: 36px; height: 36px; filter: drop-shadow(0 6px 16px rgba(56, 189, 248, 0.3)); }
+.login-logo .sub { display: block; font-size: var(--fs-micro); font-weight: 400; color: var(--text-3); letter-spacing: 0.01em; margin-top: 1px; }
+
+.login-headline {
+  font-size: 40px; font-weight: 600; letter-spacing: -0.035em;
+  line-height: 1.16; max-width: 540px; color: var(--text);
+  animation: xa-rise 420ms var(--ease-out) both;
+}
+.login-headline em { font-style: normal; color: var(--accent); }
+.login-lead {
+  margin-top: 14px; max-width: 520px;
+  font-size: 13px; line-height: 1.75; color: var(--text-2);
+}
+.login-features { display: flex; flex-direction: column; gap: 14px; margin-top: 32px; }
+.login-feature { display: flex; gap: 12px; align-items: flex-start; font-size: 12.5px; color: var(--text-2); line-height: 1.55; animation: xa-rise 420ms var(--ease-out) both; }
+.login-feature:nth-child(1) { animation-delay: 80ms; }
+.login-feature:nth-child(2) { animation-delay: 140ms; }
+.login-feature:nth-child(3) { animation-delay: 200ms; }
+.login-feature .ico {
+  width: 28px; height: 28px; flex: none; border-radius: 8px;
+  display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.login-feature .ico svg { width: 15px; height: 15px; }
+.login-feature b { display: block; color: var(--text); font-weight: 550; margin-bottom: 1px; font-size: 13px; }
+.login-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: var(--fs-label); color: var(--text-3); }
+.login-meta .mono { font-size: var(--fs-label); }
+
+/* ------------------------------------------------------------------ 表单 */
+.login-form { display: flex; flex-direction: column; justify-content: center; padding: 48px 56px; }
+.login-form h1 { font-size: var(--fs-h1); font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
+.login-form .lead { margin-top: 6px; color: var(--text-3); font-size: 12.5px; line-height: 1.65; }
+.login-form form { margin-top: 26px; display: flex; flex-direction: column; gap: 14px; }
+.login-form form > * { animation: xa-rise 420ms var(--ease-out) both; }
+.login-form form > :nth-child(2) { animation-delay: 60ms; }
+.login-form form > :nth-child(3) { animation-delay: 120ms; }
+.login-form form > :nth-child(4) { animation-delay: 180ms; }
+
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field-label { font-size: var(--fs-label); font-weight: 500; color: var(--text-2); }
+.field-hint { font-size: var(--fs-micro); color: var(--text-3); line-height: 1.6; }
+.token-row { display: flex; align-items: center; gap: 6px; }
+.input {
+  height: 34px; width: 100%;
+  padding: 0 10px;
+  border: 0; border-radius: var(--radius);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+  font-size: var(--fs-mono);
+  transition: box-shadow var(--dur-1) var(--ease-out);
+}
+.input::placeholder { color: var(--text-3); }
+.input:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft);
+}
+.token-row .input { flex: 1 1 auto; min-width: 0; }
+
+.btn {
+  height: 32px; padding: 0 12px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.btn:hover { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-sm { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 7px; }
+.btn-primary {
+  position: relative; overflow: hidden;
+  height: 38px;
+  background: var(--btn-primary-bg); color: var(--btn-primary-fg);
+  box-shadow: none; font-size: 13px; font-weight: 600;
+}
+.btn-primary:hover { background: var(--btn-primary-bg-hover); box-shadow: none; }
+.btn-primary::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(105deg, transparent 32%, rgba(255, 255, 255, 0.24) 48%, transparent 62%);
+  transform: translateX(-130%);
+  transition: transform 560ms var(--ease-out);
+}
+.btn-primary:hover::after, .btn-primary:focus-visible::after { transform: translateX(130%); }
+.btn-primary:disabled::after { display: none; }
+
+.login-error {
+  display: flex; align-items: flex-start; gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--danger-line);
+  color: var(--danger);
+  font-size: var(--fs-label);
+  line-height: 1.5;
+}
+.login-error svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+.boot-hint {
+  display: flex; align-items: center; gap: 7px;
+  margin-top: 14px; font-size: var(--fs-label); color: var(--text-3);
+}
+.boot-hint .dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+  animation: xa-pulse 1.6s ease-in-out infinite;
+}
+.login-foot { margin-top: 28px; font-size: var(--fs-label); color: var(--text-3); line-height: 1.85; }
+.login-foot code { color: var(--text-2); }
+.login-foot .sep { display: block; height: 6px; }
+
+@keyframes xa-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes xa-rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes xa-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+@media (max-width: 980px) {
+  .login { grid-template-columns: minmax(0, 1fr); }
+  .login-brand { display: none; }
+  .login-form { padding: 40px 24px; min-height: 100vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+  .boot-hint .dot { animation: none; }
+}
+</style>
 </head>
 <body>
-  <div class="box">
-    <h1>XuanArmor Hub</h1>
-    <p>请输入 Hub Token 以访问控制台。</p>
-    <form id="login-form">
-      <label for="token">Hub Token</label>
-      <input type="password" id="token" autocomplete="off" autofocus required>
-      <button type="submit">登录</button>
-    </form>
-    <div class="error" id="error"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="xaHex" x1="58" y1="20" x2="198" y2="238" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B1C33"/><stop offset="0.55" stop-color="#0C2B4A"/><stop offset="1" stop-color="#081426"/>
+    </linearGradient>
+    <linearGradient id="xaEdge" x1="58" y1="22" x2="200" y2="234" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#67E8F9"/><stop offset="0.5" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="xaBladeA" x1="64" y1="64" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E0F7FF"/><stop offset="0.5" stop-color="#7DD3FC"/><stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="xaBladeB" x1="192" y1="64" x2="64" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38BDF8"/><stop offset="0.55" stop-color="#2563EB"/><stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <radialGradient id="xaGlow" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="#67E8F9" stop-opacity="0.30"/><stop offset="1" stop-color="#67E8F9" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+</svg>
+
+<div class="login">
+  <div class="login-brand">
+    <div class="login-logo">
+      <svg viewBox="0 0 256 256" role="img" aria-label="XuanArmor">
+        <path d="M128 12 218 62v90l-30 30v14l-60 44-60-44v-14l-30-30V62Z" fill="url(#xaHex)" stroke="url(#xaEdge)" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M128 12 218 62v90l-30 30v14l-60 44-60-44v-14l-30-30V62Z" fill="url(#xaGlow)"/>
+        <path d="M72 78l56-30 56 30v62l-56 40-56-40Z" fill="none" stroke="#BFE9FF" stroke-opacity="0.16" stroke-width="1.5"/>
+        <path d="M62 74 100 62l94 120-38 12Z" fill="url(#xaBladeA)" opacity="0.95"/>
+        <path d="M194 74 156 62 62 182l38 12Z" fill="url(#xaBladeB)" opacity="0.95"/>
+        <path d="M100 62 118 74l-38 12Z" fill="#F2FCFF" opacity="0.9"/>
+        <path d="M156 62 138 74l38 12Z" fill="#93E5FF" opacity="0.85"/>
+        <g stroke="#D6F6FF" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round">
+          <path d="M196 128h16"/><path d="M44 128h16"/><path d="M128 204v14"/>
+        </g>
+        <g fill="#7DD3FC"><circle cx="214" cy="128" r="2.6"/><circle cx="42" cy="128" r="2.6"/><circle cx="128" cy="221" r="2.6"/></g>
+        <circle cx="128" cy="128" r="11" fill="#0A1E36" stroke="#67E8F9" stroke-width="1.8"/>
+        <circle cx="128" cy="128" r="4.2" fill="#BAF3FF"/>
+      </svg>
+      <span>XuanArmor Hub<span class="sub">分布式策略中枢</span></span>
+    </div>
+
+    <div>
+      <h1 class="login-headline">一次下发，<em>全集群生效</em>。</h1>
+      <p class="login-lead">Hub 汇总各节点发现的动态封禁，去重合并后统一下发；节点心跳与审计链在同一处核对。</p>
+      <div class="login-features">
+        <div class="login-feature">
+          <span class="ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+              <path d="M10 6.5h4M6.5 10v4M17.5 10v4M10 17.5h4"/>
+            </svg>
+          </span>
+          <div><b>策略聚合</b>各节点上报的封禁按 IP 合并去重，来源节点、命中次数与信誉分一次看清。</div>
+        </div>
+        <div class="login-feature">
+          <span class="ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12h4l2.5-6 4 12L16 12h5"/>
+            </svg>
+          </span>
+          <div><b>节点心跳</b>超过心跳阈值自动标记离线，在线节点数不是估算值，而是最近上报的真实结果。</div>
+        </div>
+        <div class="login-feature">
+          <span class="ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>
+            </svg>
+          </span>
+          <div><b>审计链</b>策略推送与解封都写入 sha256 哈希链，可校验、可追溯，改动即断链。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="login-meta">
+      <span class="mono" id="hub-version">Hub v—</span>
+      <span class="mono">Bearer Token 认证</span>
+      <span class="mono">无外部请求</span>
+    </div>
   </div>
-  <script>
-    document.getElementById('login-form').addEventListener('submit', function (e) {
-      e.preventDefault();
-      var token = document.getElementById('token').value.trim();
-      if (!token) return;
-      localStorage.setItem('xuanarmor-hub-token', token);
-      window.location.href = '/';
+
+  <div class="login-form">
+    <h1>登录策略中枢</h1>
+    <p class="lead">使用 Hub 启动参数 <code>--token</code> 指定的令牌访问。凭据只保存在本标签页的 sessionStorage，关闭标签页即失效。</p>
+
+    <form id="login-form" novalidate>
+      <div class="field">
+        <label class="field-label" for="token">访问令牌</label>
+        <div class="token-row">
+          <input class="input mono" id="token" type="password" autocomplete="off" spellcheck="false" placeholder="hub-token" required autofocus>
+          <button class="btn btn-sm" id="toggle-show" type="button">显示</button>
+        </div>
+      </div>
+
+      <div class="login-error" id="login-error" role="alert" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+        <span id="login-error-text">Token 无效</span>
+      </div>
+
+      <button class="btn btn-primary" id="submit-btn" type="submit">进入控制台</button>
+    </form>
+
+    <div class="boot-hint" id="boot-hint" hidden>
+      <span class="dot" aria-hidden="true"></span>
+      <span>检测到已保存的 Token，正在验证…</span>
+    </div>
+
+    <div class="login-foot">
+      Token 由 Hub 启动参数 <code>--token</code> 或环境变量 <code>XUANARMOR_HUB_TOKEN</code> 指定。<span class="sep" aria-hidden="true"></span>
+      凭据不下发 Cookie、不写入 localStorage，也不加载任何外部资源。
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var TOKEN_KEY = 'xuanarmor-hub-token';
+  var THEME_KEY = 'hub-theme';
+
+  function readStore(kind, key) {
+    try { return window[kind].getItem(key); } catch (e) { return null; }
+  }
+  function writeStore(kind, key, value) {
+    try { window[kind].setItem(key, value); } catch (e) { /* 隐私模式：忽略 */ }
+  }
+  function dropStore(kind, key) {
+    try { window[kind].removeItem(key); } catch (e) { /* 忽略 */ }
+  }
+
+  // 与仪表盘共享主题；旧版本写在 localStorage 的 token 迁移到 sessionStorage 后删除。
+  var theme = readStore('sessionStorage', THEME_KEY) === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+
+  var tokenInput = document.getElementById('token');
+  var errorBox = document.getElementById('login-error');
+  var errorText = document.getElementById('login-error-text');
+  var form = document.getElementById('login-form');
+  var submitBtn = document.getElementById('submit-btn');
+  var bootHint = document.getElementById('boot-hint');
+  var busy = false;
+
+  var legacy = readStore('localStorage', TOKEN_KEY);
+  if (legacy) dropStore('localStorage', TOKEN_KEY);
+
+  function setError(message) {
+    if (!message) { errorBox.hidden = true; return; }
+    errorText.textContent = message;
+    errorBox.hidden = false;
+  }
+  function setBusy(on) {
+    busy = !!on;
+    submitBtn.disabled = busy;
+    submitBtn.textContent = busy ? '验证中…' : '进入控制台';
+  }
+  function verify(token) {
+    return fetch('/api/v1/stats', {
+      cache: 'no-store',
+      headers: { 'Authorization': 'Bearer ' + token }
     });
-  </script>
+  }
+
+  // Hub 版本（/health 无需认证）：只用于页脚，失败时保持占位。
+  fetch('/health', { cache: 'no-store' }).then(function (res) {
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }).then(function (data) {
+    if (data && data.version) document.getElementById('hub-version').textContent = 'Hub v' + data.version;
+  }).catch(function () { /* 离线时保留占位 */ });
+
+  // 已保存的 Token：先验证，有效才跳转；无效则清掉，留在登录页。
+  var saved = readStore('sessionStorage', TOKEN_KEY);
+  if (legacy && !saved) saved = legacy;
+  if (saved) {
+    bootHint.hidden = false;
+    verify(saved).then(function (res) {
+      if (res.ok) {
+        writeStore('sessionStorage', TOKEN_KEY, saved);
+        window.location.replace('/');
+        return;
+      }
+      dropStore('sessionStorage', TOKEN_KEY);
+      bootHint.hidden = true;
+      if (res.status === 401) {
+        setError('已保存的 Token 已失效，请重新输入');
+        tokenInput.focus();
+      } else {
+        setError('验证失败（HTTP ' + res.status + '）');
+      }
+    }).catch(function () {
+      bootHint.hidden = true;
+      setError('无法连接 Hub（网络错误），请确认 Hub 正在运行');
+    });
+  }
+
+  document.getElementById('toggle-show').addEventListener('click', function () {
+    var show = tokenInput.type === 'password';
+    tokenInput.type = show ? 'text' : 'password';
+    this.textContent = show ? '隐藏' : '显示';
+  });
+
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (busy) return;
+    var value = tokenInput.value.trim();
+    if (!value) {
+      setError('请输入访问令牌');
+      tokenInput.focus();
+      return;
+    }
+    setError('');
+    setBusy(true);
+    verify(value).then(function (res) {
+      if (res.status === 401) {
+        setError('Token 无效，请检查 Hub 的 --token 参数');
+        return;
+      }
+      if (!res.ok) {
+        setError('验证失败（HTTP ' + res.status + '）');
+        return;
+      }
+      writeStore('sessionStorage', TOKEN_KEY, value);
+      window.location.replace('/');
+    }).catch(function () {
+      setError('无法连接 Hub（网络错误），请确认 Hub 正在运行');
+    }).finally(function () {
+      setBusy(false);
+    });
+  });
+})();
+</script>
 </body>
 </html>

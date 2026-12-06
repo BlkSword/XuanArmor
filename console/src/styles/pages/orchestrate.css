@@ -1,0 +1,18 @@
+/* ==========================================================================
+   防护项目页（OrchestrateView）—— 页面独有布局
+   规则：选择器一律以页面根类 .page-orchestrate 开头；只用 app.css 的角色 token，不写色值。
+   ========================================================================== */
+
+/* 外层容器下沉一层（凹陷），让项目卡片（卡片层）靠亮度差浮起来，而不是「盒子里再套盒子」 */
+.page-orchestrate > .panel { background: var(--sunken); }
+
+/* 卡片网格：flush 面板里自己补内边距 */
+.page-orchestrate .proj-grid { padding: var(--card-pad); }
+
+/* 空态与空态里的下一步动作 */
+.page-orchestrate .empty-proj { padding: 48px 16px; }
+.page-orchestrate .empty-action { margin-top: var(--s2); }
+
+/* 底栏：说明文字可收缩，动作靠右对齐 */
+.page-orchestrate .pc-foot-note { min-width: 0; }
+.page-orchestrate .pc-foot .row-actions { margin-left: auto; }

@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { navGroups } from '../router'
 import { store } from '../stores/app'
-import { fmtCompact } from '../utils/format'
+import { fmtCompact, fmtTime } from '../utils/format'
+import BrandLogo from './BrandLogo.vue'
 
 const appVersion = __APP_VERSION__
 
@@ -32,6 +33,12 @@ const xdpLabel = computed(() => {
   if (store.stats?.xdp_attached === false) return 'XDP 未挂载'
   return mode === 'native' ? 'XDP native' : mode === 'generic' ? 'XDP generic' : '连接中'
 })
+const xdpTone = computed(() => {
+  if (store.stats?.xdp_attached === false) return 'danger'
+  const mode = String(store.stats?.xdp_mode || '')
+  return mode === 'native' ? 'ok' : mode === 'generic' ? 'warn' : ''
+})
+const updatedAt = computed(() => (store.lastUpdated ? fmtTime(store.lastUpdated * 1e6) : '—'))
 
 const attackBadge = computed(() => {
   const dps = store.stats?.current_dps || 0
@@ -44,19 +51,13 @@ const attackBadge = computed(() => {
 <template>
   <aside class="sidebar" :class="{ open: props.open }">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 1.6 21.6 7.2v9.6L12 22.4 2.4 16.8V7.2Z" fill="currentColor" />
-          <path d="M12 1.6 21.6 7.2v9.6L12 22.4 2.4 16.8V7.2Z" fill="none"
-                stroke="rgba(255,255,255,0.35)" stroke-width="0.7" />
-          <path d="M5.2 7.6 8.4 6.1l10.4 10.3-3.2 1.5Z" fill="rgba(255,255,255,0.95)" />
-          <path d="M18.8 7.6 15.6 6.1 5.2 16.4l3.2 1.5Z" fill="rgba(255,255,255,0.55)" />
-          <circle cx="12" cy="12" r="1.5" fill="#0A1E36" stroke="rgba(255,255,255,0.9)" stroke-width="0.6" />
-        </svg>
+      <BrandLogo :size="30" class="brand-mark" />
+      <div class="brand-text">
+        <div class="brand-name">XuanArmor</div>
+        <div class="brand-sub">玄甲 · 主机清洗盾</div>
       </div>
-      <div class="brand-name">XuanArmor</div>
     </div>
-    <div class="side-scroll">
+    <nav class="side-scroll" aria-label="主导航">
       <div v-for="g in navGroups" :key="g.label" class="nav-group">
         <div class="nav-group-label">{{ g.label }}</div>
         <router-link
@@ -75,12 +76,16 @@ const attackBadge = computed(() => {
           <span v-if="item.path === '/attacks' && attackBadge" class="nav-badge">{{ attackBadge }}</span>
         </router-link>
       </div>
-    </div>
+    </nav>
     <div class="side-foot">
-      <div class="side-status">
-        <span class="dot" :class="store.stats?.xdp_attached === false ? 'danger' : 'ok'"></span>
-        <span class="mono">{{ xdpLabel }}</span>
-        <span class="side-ver mono">v{{ appVersion }}</span>
+      <div class="sys-card">
+        <div class="sys-row">
+          <span class="dot" :class="xdpTone || 'ok'" :style="{ animation: 'xa-pulse 2s ease-in-out infinite' }"></span>
+          <span>在线</span>
+          <span class="mono sys-time">{{ updatedAt }}</span>
+        </div>
+        <div class="sys-row"><span class="mono">{{ xdpLabel }}</span></div>
+        <div class="sys-row"><span class="muted">v{{ appVersion }}</span><span class="mono sys-time">{{ store.role }}</span></div>
       </div>
     </div>
   </aside>

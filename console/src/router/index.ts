@@ -40,7 +40,7 @@ export const navGroups: { label: string; items: { path: string; label: string; g
 
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/overview' },
-  { path: '/overview', component: OverviewView, meta: { title: '总览', sub: '实时态势与待办' } },
+  { path: '/overview', component: OverviewView, meta: { title: '总览', sub: '态势与待办' } },
   { path: '/analytics', component: () => import('../views/AnalyticsView.vue'), meta: { title: '分析', sub: '趋势回看与构成分析' } },
   { path: '/attacks', component: () => import('../views/AttacksView.vue'), meta: { title: '攻击事件', sub: 'DROP / PASS 事件明细' } },
   { path: '/packets', component: () => import('../views/PacketsView.vue'), meta: { title: '包日志', sub: 'RingBuf 采样数据包' } },

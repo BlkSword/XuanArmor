@@ -6,7 +6,7 @@
 
 ## 1. 项目概述
 
-**XuanArmor**（版本 `0.5.5`，变更见 CHANGELOG）是一个基于 **eBPF/XDP** 的主机级 L3-L4 网络清洗盾，专注防御 SYN/UDP/ICMP Flood、CC、网络层扫描等攻击。
+**XuanArmor**（版本 `0.5.8`，变更见 CHANGELOG）是一个基于 **eBPF/XDP** 的主机级 L3-L4 网络清洗盾，专注防御 SYN/UDP/ICMP Flood、CC、网络层扫描等攻击。
 
 - **数据面**：用 Rust/Aya 编写的 eBPF 程序挂载在 Linux XDP 钩子上，在包进入内核网络协议栈之前完成过滤/丢弃/挑战。
 - **控制面**：Rust + Tokio + axum，提供 REST API、中文 Web Dashboard、CLI、TUI、审计日志、持久化与告警。
@@ -122,17 +122,21 @@ Web 控制台前端是**独立的 Vue 3 + TypeScript 工程**，位于 `console/
   得到区间增量（后端降采样保留桶内最后一个累计值，所以差分准确），用于「拦截原因构成」与窗口合计；
   事件构成与 Top 来源取 `/api/attack-events` 的服务端窗口（最多 1000 条）。可导出 CSV。
 - `console/src/api/`：`client.ts` 统一 HTTP 封装（live / mock 自适应、字段归一化）、`mock.ts` 演示数据、`types.ts` DTO。
-- `console/src/components/`：自研组件（TopBar / SideNav / KpiCard / PanelCard / LineChart / BarList / Sparkline /
-  SlideDrawer / ModalDialog / CommandPalette / ToastHost / ToggleSwitch / TagPill）。
-  **图表不使用第三方库**：`LineChart`（SVG 折线/面积 + 悬停十字线）、`BarList`（横向条形）、
-  `Sparkline` 均为手写 SVG，单文件产物 302KB（gzip 101KB），此前含 ECharts 时为 1.26MB。
-  动效全部手写、零依赖（KPI 数字滚动、面板入场、主按钮扫光），并在 `prefers-reduced-motion` 下关闭。
-- `console/src/styles/app.css`：设计系统——结构用线不用影、颜色只表达状态、
-  数字等宽右对齐、行高 34px 的密度优先布局；浅/深两套 token（`html[data-theme=dark]`），
-  `store.theme` 支持 system/light/dark，`?theme=dark|light` 可临时覆盖。
-  配色为 `html[data-palette]` 覆盖层（2026-11-28 起默认 `teal` 冷灰+电光青；另有 `lime` 深色酸绿、
-  `mono` 石墨单色，`classic` 回退到旧 v2 蓝）。设置页「外观」可切换主题与配色（写 localStorage），
-  `?palette=...` 只做当前页面临时覆盖。
+- `console/src/components/`：自研组件（TopBar / SideNav / BrandLogo / HeroStatus / ScrubFlow / KpiCard / PanelCard /
+  LineChart / BarList / Sparkline / SlideDrawer / ModalDialog / CommandPalette / ToastHost / ToggleSwitch / TagPill /
+  UiSelect）。
+  **图表不使用第三方库**：`LineChart`（SVG 折线/面积 + 悬停十字线 + 攻击开始标注；高波动下按桶聚合 + 自适应平滑 + 显式三次贝塞尔，并用桶内 min/max 画极淡包络带，避免低流量整数抖动变成「密集横线」）、`BarList`（横向条形）、
+  `Sparkline` 均为手写 SVG；单文件产物约 487KB（gzip 约 185KB，含内嵌字体），此前含 ECharts 时为 1.26MB。
+  动效全部手写、零依赖（页面淡入、卡片入场错峰、KPI 数字滚动 `composables/useTicker`、条形生长、抽屉/弹窗/Toast
+  进出场、页签下划线、威胁线、流量示意流动与盾牌脉冲），并在 `prefers-reduced-motion` 下关闭。
+- `console/src/styles/app.css`：设计系统 v4「墨甲」（2026-12-05）——用光分层（画布 / 凹陷 / 卡片 / 悬停 / 浮层
+  五层亮度差，卡片内部不画线）、颜色有立场（accent=可交互/放行、danger=丢弃/危险、warn=挑战/注意、ok=健康）、
+  数字等宽右对齐、密度可调（标准行高 40px / 紧凑 34px）；深色为默认，浅色为「霜甲」（`html[data-theme=light]`），
+  `store.theme` 支持 system/light/dark（默认 dark），`?theme=dark|light`、`?density=compact` 可临时覆盖。
+  旧的 `html[data-palette]` 四套色板（teal / lime / mono / classic）已移除；设置页「外观」改为 主题 + 密度。
+  字体内嵌 Geist / Geist Mono（OFL-1.1）。页面独有布局放在 `console/src/styles/pages/<视图>.css`。
+  `scripts/visual-check.mjs`（逐视图布局 / 对比度 / 字号自检 + 截图到 `console/design-preview/v4/`）与
+  `scripts/inspect.mjs`（组件命中地图 + 亮度地图）是改完页面后的自检工具。方案与原型见 `design/console-v4/`。
 - 威胁情报 feed 列表（v0.5.5）：`GET /api/threat-intel` 返回配置里的 feed 与进程内最近同步状态
   （`last_sync_ns`/`last_added`/`last_skipped`/`last_error`），名单页「情报源」据此展示；此前只有
   `POST /api/threat-intel/sync`，控制台只能显示一个数量。防护项目新增 `enabled` 字段（停用只保留配置、
@@ -140,8 +144,13 @@ Web 控制台前端是**独立的 Vue 3 + TypeScript 工程**，位于 `console/
 - 全局交互（v0.5.5）：时间范围 15m/1h/6h/24h 由 `stores/app` 统一持有并写进 URL（`?range=6h`），
   总览与分析页共用同一窗口；`g` 前缀跳页（`g o/a/e/p/u/l/r/n/s`）、`⌘K`/Ctrl+K 全局搜索（IPO 对象直达
   抽屉或封禁）、`/` 打开搜索、`r` 刷新；`/attacks` 内 `j/k` 移动、`x` 选择、`b` 封禁、`Enter` 详情。
-  路由切换会自动关闭对象抽屉。
+  路由切换会自动关闭对象抽屉。设计系统 v4 移除了顶栏常驻搜索框（让位给页面标题与状态），全局搜索只保留
+  `⌘K`/Ctrl+K 与 `/` 两个入口；页面内工具条的筛选搜索保留。
+- 下拉统一使用 `components/UiSelect.vue`（原生 `<select>` 已全部移除）：Teleport 浮层 + 固定定位 + 视口翻转 +
+  键盘 ↑↓/Home/End/Enter/Space/Esc/Tab + 首字母跳转，`role=combobox/listbox/option`，样式在 `styles/app.css` 的
+  `.ui-select*`；新增下拉请用它与 `components/select.ts` 的 `SelectOption` 类型，不要退回原生 `<select>`。
 - `console/design-preview/`：设计原型 `prototype.html` 与页面截图（非构建产物）。
+- Hub 自带控制台（`xuanarmor-hub/src/dashboard.html`、`login.html`）是独立的零构建单文件页面，**同样使用 v4「墨甲」token**（暗色默认 + 浅色、KPI 卡、节点/策略面板、解封确认弹窗、审计链状态、5s 自动刷新）；改 Hub 页面时保持与主控制台一致的 token 值与交互习惯，不要退回旧蓝灰配色。
 - `console/src/stores/`、`console/src/router/`：状态管理与路由导航分组。
 - 认证：登录后由后端下发 `xuanarmor-token` HttpOnly Cookie；**前端不得把令牌写入 localStorage**（v0.4.8 起已移除该行为）。
 - 改前端后必须重新构建并同步嵌入文件，否则 `app.html` 与源码漂移：
@@ -443,7 +452,7 @@ docker run -d --name xuanarmor \
   --cap-add PERFMON --cap-add IPC_LOCK \
   -v /etc/xuanarmor/config.toml:/etc/xuanarmor/config.toml:ro \
   -p 8720:8720 \
-  ghcr.io/blksword/xuanarmor:v0.5.4
+  ghcr.io/blksword/xuanarmor:v0.5.8
 ```
 
 ### 8.3 分布式 Hub

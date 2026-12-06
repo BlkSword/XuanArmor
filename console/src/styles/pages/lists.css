@@ -1,0 +1,30 @@
+/* ==========================================================================
+   名单页（ListsView）—— 页面独有布局
+   规则：选择器一律以页面根类 .page-lists 开头；只用 app.css 的角色 token，不写色值。
+   ========================================================================== */
+
+/* 地域与 ASN：设置行 + 字段栅格（原 <style scoped> 迁入，改为全局 + 页面根类前缀） */
+.page-lists .geo-body { padding: var(--s4) var(--card-pad) var(--s1); }
+.page-lists .geo-fields { margin-top: var(--s3); }
+
+/* IP 组：行内新建（组名 / 地址 / 备注 / 添加），窄屏折成两列 */
+.page-lists .quick-add.groups {
+  grid-template-columns: 200px minmax(0, 1fr) 200px auto;
+}
+@media (max-width: 1180px) {
+  .page-lists .quick-add.groups { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .page-lists .quick-add.groups > :nth-child(2) { grid-column: 1 / -1; }
+}
+
+/* 长文本单元格：截断但保留 title 里的完整值 */
+.page-lists .cidr-list,
+.page-lists .feed-url {
+  max-width: 520px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-lists .feed-url { max-width: 380px; }
+
+/* 分页条：说明文字过长时换行，不与翻页按钮挤在一起 */
+.page-lists .tfoot { flex-wrap: wrap; row-gap: 6px; }

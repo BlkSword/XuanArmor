@@ -6,7 +6,15 @@ import { navGroups } from '../router'
 import { openDrawer, openModal } from '../stores/ui'
 import { api } from '../api/client'
 
-interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void }
+interface Cmd { id: string; group: string; label: string; hint?: string; run: () => void; mono?: boolean }
+
+/** 每个分组一个线性图标：页面=宫格，操作=闪电，对象/攻击源=地球。 */
+const ICON: Record<string, string> = {
+  '页面': 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
+  '操作': 'M13 2 4 14h6l-1 8 9-12h-6z',
+  '对象': 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18',
+  '攻击源 · 当前 TOP': 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18',
+}
 const router = useRouter()
 const q = ref('')
 const idx = ref(0)
@@ -55,6 +63,7 @@ const commands = computed<Cmd[]>(() => {
         id: 'atk-' + a.ip,
         group: '攻击源 · 当前 TOP',
         label: a.ip,
+        mono: true,
         hint: a.count.toLocaleString() + ' 次',
         run: () => openDrawer('IP 详情', 'ip', { ip: a.ip, count: a.count }),
       })
@@ -62,6 +71,16 @@ const commands = computed<Cmd[]>(() => {
   }
   if (!needle) return list
   return list.filter((c) => (c.label + c.group + (c.hint || '')).toLowerCase().includes(needle))
+})
+
+/** 按分组折叠（保持首次出现顺序），同时带上全局下标供键盘上下移动使用。 */
+const grouped = computed(() => {
+  const map = new Map<string, (Cmd & { idx: number })[]>()
+  commands.value.forEach((c, i) => {
+    if (!map.has(c.group)) map.set(c.group, [])
+    map.get(c.group)!.push({ ...c, idx: i })
+  })
+  return [...map.entries()].map(([name, items]) => ({ name, items }))
 })
 
 async function blockIp(ip: string) {
@@ -97,33 +116,40 @@ function onKey(e: KeyboardEvent) {
 <template>
 <div class="overlay" :class="{ show: commandOpen }" @click="commandOpen = false"></div>
 <div class="palette" :class="{ show: commandOpen }">
-  <input
-    ref="inputEl"
-    v-model="q"
-    role="combobox"
-    aria-expanded="true"
-    aria-controls="palette-list"
-    aria-autocomplete="list"
-    :aria-activedescendant="commands.length ? `palette-item-${idx}` : undefined"
-    aria-label="搜索页面或执行操作"
-    placeholder="搜索页面或执行操作…"
-    @keydown="onKey"
-  />
+  <div class="palette-input">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.3-4.3" /></svg>
+    <input
+      ref="inputEl"
+      v-model="q"
+      role="combobox"
+      aria-expanded="true"
+      aria-controls="palette-list"
+      aria-autocomplete="list"
+      :aria-activedescendant="commands.length ? 'palette-item-' + idx : undefined"
+      aria-label="搜索页面或执行操作"
+      placeholder="搜索页面、IP、规则，或输入命令…"
+      @keydown="onKey"
+    />
+  </div>
   <div id="palette-list" class="palette-list" role="listbox" aria-label="命令列表">
-    <div
-      v-for="(c, i) in commands"
-      :id="`palette-item-${i}`"
-      :key="c.id"
-      class="palette-item"
-      :class="{ active: i === idx }"
-      role="option"
-      :aria-selected="i === idx"
-      @click="pick(c)"
-      @mouseenter="idx = i"
-    >
-      <span>{{ c.label }}</span>
-      <span class="k">{{ c.hint }}</span>
-    </div>
+    <template v-for="g in grouped" :key="g.name">
+      <div class="palette-group">{{ g.name }}</div>
+      <div
+        v-for="c in g.items"
+        :id="'palette-item-' + c.idx"
+        :key="c.id"
+        class="palette-item"
+        :class="{ active: c.idx === idx }"
+        role="option"
+        :aria-selected="c.idx === idx"
+        @click="pick(c)"
+        @mouseenter="idx = c.idx"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="ICON[g.name] || ICON['操作']" /></svg>
+        <span :class="{ mono: c.mono }">{{ c.label }}</span>
+        <span class="k">{{ c.hint }}</span>
+      </div>
+    </template>
     <div v-if="!commands.length" class="empty" style="padding: 24px" role="presentation">没有匹配的命令</div>
   </div>
 </div>

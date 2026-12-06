@@ -1,7 +1,7 @@
 {
   "name": "xuanarmor-console",
   "private": true,
-  "version": "0.5.7",
+  "version": "0.5.8",
   "type": "module",
   "description": "XuanArmor host protection console",
   "scripts": {
@@ -9,7 +9,8 @@
     "build": "vue-tsc --noEmit && vite build",
     "build:fast": "vite build",
     "preview": "vite preview",
-    "test:wiring": "node scripts/wiring.mjs"
+    "test:wiring": "node scripts/wiring.mjs",
+    "test:visual": "node scripts/visual-check.mjs"
   },
   "dependencies": {
     "vue": "^3.5.13",

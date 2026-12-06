@@ -18,7 +18,7 @@ defineExpose({ open })
 </script>
 
 <template>
-  <button type="button" class="mono cell-link" :title="`查看 ${props.ip} 的详情`" @click="open">
+  <button type="button" class="ip cell-link" :title="`查看 ${props.ip} 的详情`" @click="open">
     {{ props.ip }}
   </button>
 </template>

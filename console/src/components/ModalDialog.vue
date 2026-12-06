@@ -4,6 +4,24 @@ import { closeModal, modal } from '../stores/ui'
 import { api } from '../api/client'
 import { toast } from '../stores/app'
 import ToggleSwitch from './ToggleSwitch.vue'
+import UiSelect from '../components/UiSelect.vue'
+
+const DURATION_OPTIONS = [
+  { value: 300, label: '5 分钟' },
+  { value: 3600, label: '1 小时' },
+  { value: 86400, label: '24 小时' },
+  { value: 0, label: '永久' },
+]
+const PROTOCOL_OPTIONS = [
+  { value: 'tcp', label: 'TCP' },
+  { value: 'udp', label: 'UDP' },
+  { value: 'icmp', label: 'ICMP' },
+]
+const ACTION_MODE_OPTIONS = [
+  { value: 'defend', label: 'DEFEND（按模块编排）' },
+  { value: 'pass', label: 'PASS' },
+  { value: 'drop', label: 'DROP' },
+]
 
 const busy = ref(false)
 /** 弹窗表单字段（全部显式声明，避免 Record<string, any> 逃逸类型检查）。 */
@@ -234,7 +252,7 @@ function toggleModule(m: string) {
 <div
   ref="dialogEl"
   class="modal"
-  :class="{ show: modal.open }"
+  :class="{ show: modal.open, wide: modal.kind === 'project' }"
   role="dialog"
   aria-modal="true"
   :aria-label="modal.title"
@@ -245,19 +263,16 @@ function toggleModule(m: string) {
   <div class="modal-head">
     <span>{{ modal.title }}</span>
     <div class="spacer"></div>
-    <button class="btn btn-ghost btn-sm" @click="cancelModal()">关闭</button>
+    <button class="btn btn-icon btn-ghost" type="button" aria-label="关闭" @click="cancelModal()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+    </button>
   </div>
   <div class="modal-body">
     <template v-if="modal.kind === 'block-ip'">
       <div class="field"><label class="field-label">IP 地址</label><input v-model="form.ip" class="input mono" placeholder="203.0.113.10" /></div>
       <div class="field">
         <label class="field-label">封禁时长</label>
-        <select v-model="form.duration" class="select">
-          <option :value="300">5 分钟</option>
-          <option :value="3600">1 小时</option>
-          <option :value="86400">24 小时</option>
-          <option :value="0">永久</option>
-        </select>
+        <UiSelect v-model="form.duration" :options="DURATION_OPTIONS" label="封禁时长" />
       </div>
     </template>
     <template v-else-if="modal.kind === 'whitelist'">
@@ -273,7 +288,7 @@ function toggleModule(m: string) {
       <div class="row-2">
         <div class="field"><label class="field-label">名称</label><input v-model="form.name" class="input" placeholder="web-public" /></div>
         <div class="field"><label class="field-label">协议</label>
-          <select v-model="form.protocol" class="select"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="icmp">ICMP</option></select>
+          <UiSelect v-model="form.protocol" :options="PROTOCOL_OPTIONS" label="协议" />
         </div>
       </div>
       <div class="field">
@@ -284,7 +299,7 @@ function toggleModule(m: string) {
         <label class="field-label" style="display: flex; align-items: center; gap: 8px">
           <span>目标 IP / CIDR</span>
           <span style="margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2)">
-            <input v-model="form.allTargets" type="checkbox" style="width: 13px; height: 13px" />
+            <input v-model="form.allTargets" type="checkbox" class="check" />
             所有目标（不填即对全部入站地址生效）
           </span>
         </label>
@@ -300,7 +315,7 @@ function toggleModule(m: string) {
         </div>
       </div>
       <div class="field"><label class="field-label">动作</label>
-        <select v-model="form.actionMode" class="select"><option value="defend">DEFEND（按模块编排）</option><option value="pass">PASS</option><option value="drop">DROP</option></select>
+        <UiSelect v-model="form.actionMode" :options="ACTION_MODE_OPTIONS" label="动作" />
       </div>
       <div class="field">
         <label class="field-label">启用模块</label>
@@ -308,8 +323,8 @@ function toggleModule(m: string) {
           <button
             v-for="m in MODULES"
             :key="m.key"
-            class="btn btn-sm"
-            :class="{ 'btn-primary': form.modules.includes(m.key) }"
+            class="chip-btn"
+            :class="{ on: form.modules.includes(m.key) }"
             :title="m.hint"
             @click="toggleModule(m.key)"
           >{{ m.label }}</button>
@@ -322,8 +337,8 @@ function toggleModule(m: string) {
     </template>
   </div>
   <div class="modal-foot">
-    <button class="btn" @click="cancelModal()">取消</button>
-    <button class="btn btn-primary" :disabled="busy" @click="save()">{{ modal.kind === 'confirm' ? '确认' : '保存' }}</button>
+    <button class="btn" type="button" @click="cancelModal()">取消</button>
+    <button class="btn btn-primary" type="button" :disabled="busy" @click="save()">{{ modal.kind === 'confirm' ? '确认' : '保存' }}</button>
   </div>
 </div>
 </template>

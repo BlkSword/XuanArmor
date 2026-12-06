@@ -1,0 +1,59 @@
+/* ==========================================================================
+   审计页独有布局 —— 只用 app.css 的 token，不写色值 / 不造组件
+   选择器一律以 .page-audit 开头
+   ========================================================================== */
+
+/* 前五列按内容收紧，把富余宽度让给「详情」，表格不显得松散 */
+.page-audit th.col-tight {
+  width: 1%;
+}
+
+/* 详情列：单行省略，完整 JSON 在 title 里 */
+.page-audit .audit-detail {
+  display: block;
+  max-width: 520px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 校验结果条：紧贴工具条下方，出现时用 fade 过渡 */
+.page-audit .verify-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px var(--card-pad);
+  border-bottom: 1px solid var(--line-subtle);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.page-audit .verify-bar .btn {
+  margin-left: auto;
+}
+
+/* 已生效的筛选条件：chip 行 + 重置 */
+.page-audit .filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px var(--card-pad);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.page-audit .filter-bar .btn {
+  margin-left: auto;
+}
+
+/* 工具条下拉等宽：动作 / 操作者 */
+.page-audit .toolbar .ui-select {
+  width: 132px;
+}
+
+/* 空态略矮，卡片不因空态变高 */
+.page-audit .audit-empty {
+  padding: 26px 16px;
+}
+
+/* 页脚补充说明（本页筛选口径） */
+.page-audit .foot-note {
+  color: var(--text-3);
+}

@@ -1,0 +1,55 @@
+/* ==========================================================================
+   登录页（#/login）—— 只放这一页独有的排版细节。
+   整屏分栏、点阵与光晕、标题与品牌面背景全部来自 app.css 的 .login / .login-brand，
+   这里不新增任何动画；颜色 / 字号 / 间距 / 圆角只用 token。
+   ========================================================================== */
+
+/* 表单区：与 app.css 的 .login-form form 同一套节奏（登录表单用 div 承载，保留原事件语义） */
+.login .login-fields {
+  margin-top: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 令牌输入 + 显示/隐藏按钮 */
+.login .token-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.login .token-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.login .token-row .btn {
+  flex: none;
+}
+
+/* 错误提示：朱砂浅底 + 描边，颜色只表达「失败」 */
+.login .login-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--danger-line);
+  color: var(--danger);
+  font-size: var(--fs-label);
+  line-height: 1.5;
+}
+
+.login .login-error svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin-top: 1px;
+}
+
+/* 品牌面底部：节点版本 / 网卡 / 控制台版本，未读到时留空不占位 */
+.login .login-meta .mono {
+  font-size: var(--fs-label);
+}

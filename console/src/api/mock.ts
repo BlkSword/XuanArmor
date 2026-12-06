@@ -60,7 +60,8 @@ export function makeStats(boost = 0): Stats {
     tcp_dropped: 11_920_446,
     udp_dropped: 1_502_331,
     icmp_dropped: 486_309,
-    other_dropped: 0,
+    // 协议维度：tcp + udp + icmp + other = total_dropped（other 含端口 ACL 等无独立计数器的规则）
+    other_dropped: dropped - 11_920_446 - 1_502_331 - 486_309,
     top_attackers: attackerIps.map((ip, i) => ({ ip, count: Math.round(1_820_000 / (i + 1.35)) })),
     top_ports: [
       { port: 80, count: 8_120_000 },
@@ -77,15 +78,25 @@ export function makeStats(boost = 0): Stats {
   }
 }
 
+/** 丢弃量按原因的固定占比（演示用）：时序点里存累计快照，前端相邻两点相减得到区间增量。 */
+const REASON_SHARE: [string, number][] = [
+  ['blacklist_blocked', 0.52], ['rate_limited', 0.14], ['syn_flood_blocked', 0.12], ['port_rate_blocked', 0.08],
+  ['geoip_blocked', 0.06], ['l7_blocked', 0.04], ['conn_track_blocked', 0.03], ['adaptive_blocked', 0.006], ['fragment_blocked', 0.004],
+]
+
 export function makeSeries(points = 48): SeriesPoint[] {
   const out: SeriesPoint[] = []
+  const cum: Record<string, number> = Object.fromEntries(REASON_SHARE.map(([k]) => [k, 0]))
   for (let i = points - 1; i >= 0; i--) {
     const t = now - i * 30 * 60 * 1000
     const phase = Math.sin((points - i) / 5)
     const spike = i > 30 && i < 40 ? 1.9 : 1
-    const pps = Math.round((900_000 + phase * 220_000 + Math.random() * 90_000) * spike)
-    const dropped = Math.round(pps * (0.018 + Math.abs(phase) * 0.012) * spike)
-    out.push({ t, pps, dps: dropped, passed: pps - dropped, dropped })
+    // 与后端口径一致：入站 = 放行 + 丢弃；pps 存「放行包/秒」，dps 存「丢弃包/秒」。
+    const inbound = Math.round((1_482_310 + phase * 160_000 + Math.random() * 60_000) * spike)
+    const dropped = Math.round(inbound * (0.058 + Math.abs(phase) * 0.012))
+    const passed = inbound - dropped
+    for (const [k, share] of REASON_SHARE) cum[k] += Math.round(dropped * share)
+    out.push({ t, pps: passed, dps: dropped, passed, dropped, reasons: { ...cum } })
   }
   return out
 }
