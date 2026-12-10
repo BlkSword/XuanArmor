@@ -70,17 +70,13 @@ pub async fn run(
 
         *by_port.entry(event.dst_port).or_insert(0) += 1;
 
-        // GeoIP / SYN Flood / UDP Flood / ICMP Flood / Blacklist 事件
-        // 已由 eBPF 数据面直接处理（加入黑名单或丢弃），不再进入自适应引擎，
-        // 避免海量事件反复触发 DashMap 操作导致 CPU 占满。
-        // L7 指纹与端口 ACL 命中也会进入自适应引擎，用于对反复触发的源提升封禁时长。
-        if adaptive.is_enabled()
-            && event.rule_id != xuanarmor_common::rules::GEOIP
-            && event.rule_id != xuanarmor_common::rules::SYN_FLOOD
-            && event.rule_id != xuanarmor_common::rules::UDP_FLOOD
-            && event.rule_id != xuanarmor_common::rules::ICMP_FLOOD
-            && event.rule_id != xuanarmor_common::rules::BLACKLIST
-        {
+        // 是否计入自适应由引擎统一裁决（见 AdaptiveEngine::should_count）：
+        // - 数据面已经封禁的模块（黑名单 / Flood / GeoIP / 自适应）默认排除，
+        //   避免海量事件反复触发 DashMap 操作把 CPU 占满；
+        // - 限速 soft 模式下 rate_limit / port_rate 也排除，否则自适应会代替数据面
+        //   写黑名单，把 soft 模式「只丢包不拉黑」的语义架空；
+        // - 运维还可以用 [adaptive].ignore_modules 进一步按环境排除（如 port_rate）。
+        if adaptive.is_enabled() && adaptive.should_count(event.rule_id) {
             *adaptive_counts.entry(src_key).or_insert(0) += 1;
         }
 

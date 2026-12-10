@@ -265,6 +265,9 @@ impl ControlState {
         *self.runtime.write().await = new_snapshot;
         if let Some(adaptive) = &self.adaptive {
             adaptive.update_config(config.adaptive.clone());
+            // soft 模式必须同步给自适应引擎，否则它会代替数据面写黑名单，
+            // 把「只丢包不拉黑」的承诺架空（v0.5.9）。
+            adaptive.set_soft_rate_limit(config.rate_limit.block_mode.eq_ignore_ascii_case("soft"));
         }
         drop(guard);
         drop(whitelist);
@@ -671,6 +674,11 @@ impl ControlState {
             if let Some(adaptive) = &self.adaptive {
                 adaptive.update_config(adaptive_cfg.clone());
             }
+        }
+        // block_mode 可能与本 patch 里的其它字段一起改：无论 adaptive 是否在本次 patch 中，
+        // 都要把 soft 模式同步给自适应引擎。
+        if let Some(adaptive) = &self.adaptive {
+            adaptive.set_soft_rate_limit(snapshot.rate_limit_block_mode.eq_ignore_ascii_case("soft"));
         }
 
         let mut guard = self.ebpf.lock().await;
@@ -1298,6 +1306,14 @@ fn validate_runtime_patch(patch: &RuntimeConfigPatch) -> anyhow::Result<()> {
         anyhow::ensure!(ad.window_s > 0, "adaptive.window_s must be > 0");
         if ad.enabled {
             anyhow::ensure!(ad.threshold > 0, "adaptive.threshold must be > 0");
+        }
+        for name in &ad.ignore_modules {
+            anyhow::ensure!(
+                crate::adaptive::rule_id_by_name(name).is_some(),
+                "adaptive.ignore_modules 含未知规则名 {:?}（可用：{}）",
+                name,
+                crate::adaptive::rule_names().join(", ")
+            );
         }
     }
     if let Some(threshold) = patch.conn_track_threshold {

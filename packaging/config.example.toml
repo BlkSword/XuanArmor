@@ -178,12 +178,23 @@ patterns = [
     { pattern = "ATTACKER" },
 ]
 
-# 自适应阈值：重复触发自动提升封禁时长
+# 自适应阈值：同一源 IP 在窗口内反复触发规则 → 追加黑名单
+#
+# 说明（v0.5.9 起）：
+# - 数据面已经自己封禁的模块（黑名单 / SYN / UDP / ICMP Flood / GeoIP / 自适应）
+#   一律不计数，避免海量事件空转；
+# - [rate_limit].block_mode = "soft" 时，rate_limit 与 port_rate 的丢弃**也不计数**，
+#   否则用户态会代替数据面写黑名单，把「只丢包不拉黑」的语义架空；
+# - ignore_modules 可再按环境排除（如 CDN 回源、NAT 出口、工控采集轮询）。
+#   可用值：blacklist / rate_limit / syn_flood / l7_pattern / adaptive / api_block /
+#           port_acl / udp_flood / icmp_flood / geoip / threat_intel / project_policy /
+#           conn_track / fragment / port_rate
 [adaptive]
 enabled = true
 threshold = 10              # 指定窗口内触发多少次后自动封禁
 window_s = 5
-block_duration_s = 300
+block_duration_s = 300      # 0 = 永久封禁（误封后只能手工解封，慎用）
+ignore_modules = []         # 例：["port_rate", "fragment"] 避免聚合限速/分片丢弃升级成整 IP 封禁
 
 # GeoIP / ASN 过滤
 [geoip]

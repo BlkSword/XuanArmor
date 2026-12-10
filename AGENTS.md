@@ -6,7 +6,7 @@
 
 ## 1. 项目概述
 
-**XuanArmor**（版本 `0.5.8`，变更见 CHANGELOG）是一个基于 **eBPF/XDP** 的主机级 L3-L4 网络清洗盾，专注防御 SYN/UDP/ICMP Flood、CC、网络层扫描等攻击。
+**XuanArmor**（版本 `0.5.9`，变更见 CHANGELOG）是一个基于 **eBPF/XDP** 的主机级 L3-L4 网络清洗盾，专注防御 SYN/UDP/ICMP Flood、CC、网络层扫描等攻击。
 
 - **数据面**：用 Rust/Aya 编写的 eBPF 程序挂载在 Linux XDP 钩子上，在包进入内核网络协议栈之前完成过滤/丢弃/挑战。
 - **控制面**：Rust + Tokio + axum，提供 REST API、中文 Web Dashboard、CLI、TUI、审计日志、持久化与告警。
@@ -101,7 +101,11 @@
 - `audit.rs`：审计日志后端（内存 / JSON Lines 文件）；v0.5.0 起文件后端写入
   `seq`/`prev_hash`/`hash` 哈希链，并提供 `verify_chain()` 供 `GET /api/audit/verify` 使用。
 - `store.rs`：基于 redb 的规则持久化。
-- `adaptive.rs`：自适应阈值引擎，重复触发自动提升封禁时长。
+- `adaptive.rs`：自适应阈值引擎。同一源 IP 在 `window_s` 内累计 `threshold` 次**规则丢弃**后追加黑名单
+  （封禁时长取 `block_duration_s`，不是逐次递增）。计数前先经 `should_count(rule_id)` 过滤：
+  数据面已自行封禁的模块（黑名单 / SYN/UDP/ICMP Flood / GeoIP / 自适应自身）一律不计数；
+  `[rate_limit].block_mode = "soft"` 时 `rate_limit` 与 `port_rate` 也不计数，避免用户态代替数据面
+  写黑名单把 soft 语义架空（v0.5.9）；`[adaptive].ignore_modules` 可再按环境排除（如 port_rate）。
 - `danger.rs`：系统危险信号监测（CPU/内存/DPS 异常时调整全局防御等级）。
 - `geoip.rs`：GeoIP / ASN CIDR 列表加载。
 - `threat_intel.rs`：自定义威胁情报 feed 同步。
@@ -362,7 +366,8 @@ sudo bash scripts/benchmark.sh
 - `[syn_proxy]`：IPv4 SYN Cookie 代理开关。
 - `udp_flood_enabled` / `icmp_flood_enabled`：无连接 Flood 防护顶层开关。
 - `[l7_scan]`：TCP 首包指纹匹配。
-- `[adaptive]`：重复触发自动提升封禁时长。
+- `[adaptive]`：同一源 IP 在窗口内反复触发规则 → 追加黑名单；`ignore_modules` 指定不参与计数的规则名
+  （可用值见 `crate::adaptive::RULE_NAMES`），软限速模式下自动排除 `rate_limit` / `port_rate`（v0.5.9）。
 - `[geoip]`：国家/ASN CIDR 封禁（block 列表）；`default_action="drop"` 时仅放行 allow_countries/allow_asns。
 - `[threat_intel]`：自定义威胁情报 feed。
 - `[trust_score]`：IP 双向信誉引擎（v0.4.0）；`add_divisor`/`sub_divisor` 已接入数据面。
@@ -452,7 +457,7 @@ docker run -d --name xuanarmor \
   --cap-add PERFMON --cap-add IPC_LOCK \
   -v /etc/xuanarmor/config.toml:/etc/xuanarmor/config.toml:ro \
   -p 8720:8720 \
-  ghcr.io/blksword/xuanarmor:v0.5.8
+  ghcr.io/blksword/xuanarmor:v0.5.9
 ```
 
 ### 8.3 分布式 Hub

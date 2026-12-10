@@ -692,7 +692,12 @@ async fn protection_modules_handler(State(state): State<Arc<WebState>>) -> Json<
                 field_switch("enabled", "启用自适应", rt.adaptive.enabled),
                 field_number("threshold", "触发阈值（次）", rt.adaptive.threshold),
                 field_number("window_s", "统计窗口 (s)", rt.adaptive.window_s),
-                field_number("block_duration_s", "封禁时长 (s)", rt.adaptive.block_duration_s)
+                field_number("block_duration_s", "封禁时长 (s)", rt.adaptive.block_duration_s),
+                field_readonly(
+                    "ignore_modules",
+                    "不参与计数的模块",
+                    serde_json::json!(rt.adaptive.ignore_modules)
+                )
             ]
         }),
         serde_json::json!({

@@ -389,7 +389,10 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
     // 用户态统计状态需要在 XDP 挂载前创建，这样 program_start_ns 才能过滤掉
     // 任何在 ring buffer 中残留的 stale 事件。
     let state = Arc::new(AppStateInner::new());
-    let adaptive = Arc::new(adaptive::AdaptiveEngine::new(config.adaptive.clone()));
+    let adaptive = Arc::new(adaptive::AdaptiveEngine::new(
+        config.adaptive.clone(),
+        config.rate_limit.block_mode.eq_ignore_ascii_case("soft"),
+    ));
     let packet_log = Arc::new(packet_log::PacketLog::new(
         config.packet_log.memory_max_entries,
         config.packet_log.max_bytes,

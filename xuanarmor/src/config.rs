@@ -617,6 +617,13 @@ pub struct AdaptiveConfig {
     pub window_s: u64,
     #[serde(default = "default_adaptive_block_duration_s")]
     pub block_duration_s: u64,
+    /// 不参与自适应计数的规则名（见 crate::adaptive::RULE_NAMES）。
+    ///
+    /// 留空 = 只用内置默认（数据面已经封禁的模块自动排除；限速 soft 模式下
+    /// 自动排除 rate_limit / port_rate）。典型用法：把 port_rate 或 fragment
+    /// 加进来，避免聚合限速/分片策略造成的丢弃被升级成整 IP 封禁。
+    #[serde(default)]
+    pub ignore_modules: Vec<String>,
 }
 
 impl Default for AdaptiveConfig {
@@ -626,6 +633,7 @@ impl Default for AdaptiveConfig {
             threshold: 10,
             window_s: 5,
             block_duration_s: 300,
+            ignore_modules: Vec::new(),
         }
     }
 }
@@ -1027,6 +1035,17 @@ impl Config {
             }
             if self.adaptive.window_s == 0 {
                 anyhow::bail!("adaptive.window_s must be > 0");
+            }
+            // ignore_modules 写错名字时给出明确报错，而不是静默忽略——
+            // 运维以为排除了某个模块、实际没排除，只会在误封后才被发现。
+            for name in &self.adaptive.ignore_modules {
+                if crate::adaptive::rule_id_by_name(name).is_none() {
+                    anyhow::bail!(
+                        "adaptive.ignore_modules 含未知规则名 {:?}（可用：{}）",
+                        name,
+                        crate::adaptive::rule_names().join(", ")
+                    );
+                }
             }
         }
 
