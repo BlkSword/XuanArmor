@@ -279,6 +279,9 @@ cargo xtask test
 
 - 代码注释主要使用中文，技术术语与标识符保持英文。
 - 错误处理以 `anyhow` 为主。
+- **提交身份**：提交前确认 `git config user.name` / `user.email` 是仓库约定身份
+  （`XiaoHei <148538236+BlkSword@users.noreply.github.com>`），不要用运行环境默认的
+  `dsh-agent <agent@local>`——后者会污染提交历史，清理需要重写历史 + force push。
 - eBPF 侧必须 `#![no_std]`，避免使用分配器或 panic 处理（panic handler 已在 `main.rs` 定义）。
 - 共享结构体必须 `#[repr(C)]`，内核态与用户态字段对齐一致。
 

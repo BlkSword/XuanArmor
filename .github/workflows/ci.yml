@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # 允许手动触发（历史重写后旧 SHA 的 CI 记录不再对应当前提交，需要重新跑一次）
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
