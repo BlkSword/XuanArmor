@@ -17,6 +17,9 @@ const PROTECTION_PROJECTS: TableDefinition<u32, &[u8]> =
     TableDefinition::new("protection_projects");
 /// v0.5.8：可复用的命名 IP 组（名单与项目目标用 `@组名` 引用）。
 const IP_GROUPS: TableDefinition<u32, &[u8]> = TableDefinition::new("ip_groups");
+/// v0.5.9：累计计数器基线。eBPF 计数器随程序重载归零，
+/// 这里保存“上次退出时”的累计值，重启后相加，使看板总量连续。
+const STATS_TOTALS: TableDefinition<u32, &[u8]> = TableDefinition::new("stats_totals");
 const TIMESERIES: TableDefinition<u64, &[u8]> = TableDefinition::new("timeseries");
 /// 小时 rollup（v0.5.6）：key 是 wall-clock 小时起点，value 是 RollupBucket 的 JSON。
 /// 与 TIMESERIES 分表，生命周期不同（10s 点按天清理，小时桶保留 30 天）。
@@ -445,6 +448,43 @@ impl RuleStore {
                 Some(v) => Ok(serde_json::from_slice(v.value())?),
                 None => Ok(Vec::new()),
             }
+        })
+        .await
+        .context("store task panicked")?
+    }
+
+    pub async fn save_stats_totals(&self, totals: &crate::state::PersistedTotals) -> anyhow::Result<()> {
+        let db = self.db.clone();
+        let value = serde_json::to_vec(totals)?;
+        tokio::task::spawn_blocking(move || {
+            let tx = db.begin_write()?;
+            {
+                let mut table = tx.open_table(STATS_TOTALS)?;
+                table.insert(&0u32, value.as_slice())?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .context("store task panicked")?
+    }
+
+    pub async fn load_stats_totals(&self) -> anyhow::Result<crate::state::PersistedTotals> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let tx = db.begin_read()?;
+            let table = match tx.open_table(STATS_TOTALS) {
+                Ok(t) => t,
+                Err(redb::TableError::TableDoesNotExist(_)) => {
+                    return Ok(crate::state::PersistedTotals::default())
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let raw: Option<Vec<u8>> = table.get(&0u32)?.map(|v| v.value().to_vec());
+            Ok(match raw {
+                Some(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+                None => crate::state::PersistedTotals::default(),
+            })
         })
         .await
         .context("store task panicked")?

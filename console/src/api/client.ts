@@ -183,6 +183,7 @@ function normalizeEvents(raw: unknown): AttackEvent[] {
       hits: typeof e.hits === 'number' ? e.hits : undefined,
       first_seen_ns: typeof e.first_seen_ns === 'number' ? e.first_seen_ns : undefined,
       dst_ports: Array.isArray(e.dst_ports) ? (e.dst_ports as unknown[]).map((v) => num(v)) : undefined,
+      blocked: typeof e.blocked === 'boolean' ? (e.blocked as boolean) : undefined,
     }
   })
 }

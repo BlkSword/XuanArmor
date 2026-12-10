@@ -22,7 +22,11 @@ fn bump_blacklist_hit_gen() {
     }
 }
 
-pub fn is_blacklisted(src: &IpKey, now_ns: u64) -> bool {
+/// 黑名单查询：命中返回该条目的**封禁原因**（rule id），未命中返回 None。
+///
+/// 返回原因而不是 bool，是为了让 DropEvent 能带上 origin_rule，
+/// 控制台归因时不被“被黑名单丢”这一层覆盖（v0.5.9）。
+pub fn is_blacklisted(src: &IpKey, now_ns: u64) -> Option<u8> {
     match unsafe { BLACKLIST.get(src) } {
         Some(entry) => {
             // BLOCK_PERMANENT 表示永久封禁
@@ -48,16 +52,16 @@ pub fn is_blacklisted(src: &IpKey, now_ns: u64) -> bool {
                     let _ = BLACKLIST.insert(src, &updated, 0);
                     bump_blacklist_hit_gen();
                 }
-                return true;
+                return Some(entry.block_reason);
             }
         }
-        None => return false,
+        None => return None,
     }
 
     // 已过期，从黑名单中移除；同时将 Trust Score 重置为默认中性值
     let _ = BLACKLIST.remove(src);
     reset_trust(src);
-    false
+    None
 }
 
 /// 将源 IP 加入黑名单。同时将 Trust Score 强制归零，

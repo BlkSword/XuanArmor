@@ -369,7 +369,10 @@ onBeforeUnmount(() => {
                 <span v-else class="mono">{{ r.dst_port || '—' }}</span>
               </td>
               <td>{{ r.protocol }}</td>
-              <td>{{ reasonLabel(r.reason) }}</td>
+              <td>
+                {{ reasonLabel(r.reason) }}
+                <span v-if="r.blocked" class="tag tag-warn" title="该来源已被封禁，规则列显示的是原始封禁原因">已封禁</span>
+              </td>
               <td><span class="pill" :class="r.action === 'DROP' ? 'danger' : 'ok'">{{ r.action }}</span></td>
               <td class="col-actions">
                 <div class="row-actions">

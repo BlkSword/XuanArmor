@@ -321,6 +321,47 @@ async fn check_config(config_path: &str) -> anyhow::Result<()> {
 ///
 /// 实测在 400MB 内存实例上，系统 + nginx + XuanArmor 会触发 OOM，连 sshd 都失去响应。
 /// 这里在加载 eBPF 之前给出明确结论，避免"装上了、跑挂了"的现场事故。
+/// 读取 /proc/net/dev 中指定网卡的累计收包数与该网卡统计里的 rx_dropped。
+///
+/// 返回 (rx_packets, rx_dropped)。解析失败返回 None（容器里网卡名可能不同）。
+fn read_nic_counters(iface: &str) -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string("/proc/net/dev").ok()?;
+    for line in text.lines().skip(2) {
+        let (name, rest) = line.split_once(':')?;
+        if name.trim() != iface {
+            continue;
+        }
+        let cols: Vec<&str> = rest.split_whitespace().collect();
+        if cols.len() < 4 {
+            return None;
+        }
+        let rx_packets: u64 = cols[1].parse().ok()?;
+        let rx_dropped: u64 = cols[3].parse().ok()?;
+        return Some((rx_packets, rx_dropped));
+    }
+    None
+}
+
+/// 配置文件权限加固：api_token 是明文，若组/其他人可读则自动收紧到 0600 并告警。
+fn harden_config_permissions(path: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    let mode = meta.permissions().mode() & 0o777;
+    if mode & 0o077 == 0 {
+        return;
+    }
+    match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+        Ok(()) => warn!(
+            "配置文件权限 {:o} 过宽（含明文 token），已自动收紧为 600: {path}",
+            mode
+        ),
+        Err(e) => warn!("配置文件权限 {:o} 过宽且收紧失败（{e}）: {path}", mode),
+    }
+}
+
 fn preflight_memory(config: &Config) -> anyhow::Result<()> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total_mb = meminfo
@@ -374,6 +415,25 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
     preflight_memory(&config)?;
 
     logging::init_tracing(&config.log_level, config.log_json);
+
+    // 安全加固（v0.5.9）：配置文件里有 api_token 明文，权限过宽时自动收紧到 0600。
+    harden_config_permissions(config_path);
+    // 暴露面提醒：控制台监听在非回环地址时给出明确告警（生产实测可从公网直接访问）。
+    {
+        let bind = config
+            .web_bind
+            .clone()
+            .unwrap_or_else(|| format!("0.0.0.0:{}", config.web_port));
+        let loopback = bind.starts_with("127.")
+            || bind.starts_with("localhost")
+            || bind.starts_with("[::1]");
+        if !loopback {
+            warn!(
+                "控制台/API 监听在 {bind}（非回环）——请用安全组/VPN 限制来源，或前置反向代理做 TLS；\
+                 默认开启 protect_control_port，该端口的 TCP 包不受 XDP 黑名单与限速影响"
+            );
+        }
+    }
 
     info!("loading XuanArmor eBPF program");
 
@@ -522,6 +582,20 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
         Auditor::new(MemoryAuditBackend::new(10_000))
     };
     let store = RuleStore::new(&config.store_path).context("failed to open rule store")?;
+    // v0.5.9：eBPF 计数器随程序重载归零，这里装入上次退出时的累计基线，
+    // 让看板的总量在升级/重启后保持连续（而不是从 0 重新开始）。
+    match store.load_stats_totals().await {
+        Ok(t) => {
+            if t.total_packets > 0 {
+                info!(
+                    "restored stats baseline: packets={} dropped={} passed={}",
+                    t.total_packets, t.total_dropped, t.total_passed
+                );
+            }
+            state.stats.set_baseline(t);
+        }
+        Err(e) => warn!("failed to load stats baseline: {e:#}"),
+    }
 
     // 从 redb 恢复近期时序指标，使 Dashboard 趋势图在重启后保持连续。
     // 过滤掉大于当前单调时钟的点（通常来自上一次系统启动），避免跨重启的时间异常。
@@ -834,6 +908,44 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
         })
     };
 
+    // 网卡层采样（v0.5.9）：每秒读 /proc/net/dev，给出「网卡收包 vs XDP 处理」对比。
+    // 生产实测：上游清洗掉了大部分攻击流量，主机侧只看到 22k pps —— 没有这个对比，
+    // 运维会以为攻击很弱；反过来如果 nic 远大于 XDP，说明防御链路掉了（程序被摘/未挂载）。
+    let nic_sample_handle = {
+        let stats = state.stats.clone();
+        let iface = config.interface.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            let mut prev_total = 0u64;
+            let mut prev_at = std::time::Instant::now();
+            loop {
+                tick.tick().await;
+                let Some((total, dropped)) = read_nic_counters(&iface) else {
+                    continue;
+                };
+                let at = std::time::Instant::now();
+                let elapsed = at.duration_since(prev_at).as_secs_f64().max(0.001);
+                if prev_total == 0 {
+                    // 首次采样：只记录起点，pps 从下一次开始算
+                    stats.nic_rx_start.store(total, Ordering::Relaxed);
+                    prev_total = total;
+                    prev_at = at;
+                    stats.nic_rx_total.store(total, Ordering::Relaxed);
+                    stats.nic_rx_dropped.store(dropped, Ordering::Relaxed);
+                    continue;
+                }
+                let delta = total.saturating_sub(prev_total);
+                stats
+                    .nic_rx_pps
+                    .store((delta as f64 / elapsed) as u64, Ordering::Relaxed);
+                stats.nic_rx_total.store(total, Ordering::Relaxed);
+                stats.nic_rx_dropped.store(dropped, Ordering::Relaxed);
+                prev_total = total;
+                prev_at = at;
+            }
+        })
+    };
+
     // 启动 TOP 攻击源同步任务：每秒从 eBPF TOP_ATTACKERS map 读取热榜数据
     let top_attackers_handle = {
         let stats = state.stats.clone();
@@ -948,6 +1060,11 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
                     }
                 }
 
+                // v0.5.9：顺带落盘累计计数基线（每 60s），被杀/断电最多丢 1 分钟的计数。
+                if let Err(e) = store.save_stats_totals(&stats.current_totals()).await {
+                    warn!("failed to persist stats totals: {}", e);
+                }
+
                 let now = crate::time::monotonic_secs();
                 let before = now.saturating_sub(retention_days.saturating_mul(86400));
                 match store.prune_timeseries(before).await {
@@ -1025,6 +1142,7 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
     timeseries_persist_handle.abort();
     global_stats_handle.abort();
     trust_sync_handle.abort();
+    nic_sample_handle.abort();
     danger_handle.abort();
     top_attackers_handle.abort();
     adaptive_prune_handle.abort();
@@ -1053,6 +1171,11 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
                 warn!("failed to save timeseries on shutdown: {}", e);
             }
         }
+    }
+
+    // 把累计计数写入基线表：下次启动相加，避免总量归零（v0.5.9）。
+    if let Err(e) = store.save_stats_totals(&state.stats.current_totals()).await {
+        warn!("failed to save stats totals: {e:#}");
     }
 
     // XDP 挂载收尾：persist_link=true 时保留 pinned link（升级/重启期间防护不中断），
@@ -1562,6 +1685,7 @@ async fn sync_global_stats(ebpf: Arc<tokio::sync::Mutex<Ebpf>>, stats: Arc<crate
                         acc.fragment_blocked += v.fragment_blocked;
                         acc.port_rate_blocked += v.port_rate_blocked;
                         acc.xdp_tx_challenged += v.xdp_tx_challenged;
+    acc.control_plane_passed += v.control_plane_passed;
                     }
                     tracing::debug!(
                         "sync_global_stats total_packets={} total_dropped={} blacklist_blocked={} geoip_blocked={} rst_sent={} rst_fail={} rst_attempt={}",
@@ -1587,6 +1711,9 @@ async fn sync_global_stats(ebpf: Arc<tokio::sync::Mutex<Ebpf>>, stats: Arc<crate
         stats
             .xdp_tx_challenged
             .store(acc.xdp_tx_challenged, Ordering::Relaxed);
+        stats
+            .control_plane_passed
+            .store(acc.control_plane_passed, Ordering::Relaxed);
         stats
             .syn_flood_blocked
             .store(acc.syn_flood_blocked, Ordering::Relaxed);

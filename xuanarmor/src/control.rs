@@ -1488,7 +1488,14 @@ fn init_config_map(ebpf: &mut Ebpf, config: &Config) -> anyhow::Result<()> {
                         .iter()
                         .any(|t| matches!(t.trim(), "*" | "any" | "0.0.0.0/0")))
         })),
-        padding: [0; 1],
+        padding1: [0; 1],
+        // 控制台端口豁免：protect_control_port 打开时把 web_port 交给数据面放行
+        control_plane_port: if config.protect_control_port {
+            config.web_port
+        } else {
+            0
+        },
+        padding: [0; 4],
     };
     tracing::debug!(
         "init_config_map: tcp_reset_on_drop={} trust={}/{} geoip_default={}",

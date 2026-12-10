@@ -37,6 +37,16 @@ export interface Stats {
   trust_suspicious: number
   trust_malicious: number
   danger_level: number
+  /** 控制台端口豁免放行的包数（v0.5.9） */
+  control_plane_passed?: number
+  /** 网卡层收包速率（/proc/net/dev，v0.5.9） */
+  nic_rx_pps?: number
+  /** 本次运行以来网卡收包增量 */
+  nic_rx_total?: number
+  /** 网卡侧 rx_dropped */
+  nic_rx_dropped?: number
+  /** 网卡收包 - XDP 已处理：非 0 说明有包没进防护链路（v0.5.9） */
+  xdp_unseen?: number
 }
 
 export interface AttackEvent {
@@ -62,6 +72,8 @@ export interface AttackEvent {
   first_seen_ns?: number
   /** 聚合模式：命中过的目的端口（最多 6 个） */
   dst_ports?: number[]
+  /** 该事件是否是被黑名单丢弃的（v0.5.9，归因字段 origin_rule 已提供原始原因） */
+  blocked?: boolean
 }
 
 export interface PacketSample {

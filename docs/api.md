@@ -69,6 +69,7 @@ Authorization: Bearer <token>
 | `/api/auth/logout` | POST | 清除控制台会话 Cookie（v0.4.8） |
 | `/api/auth/reset-token` | POST | 重置访问令牌（**仅 admin**；operator/readonly 返回 403） |
 | `/api/ip-groups` | GET/POST | 命名 IP 组：名单与防护项目目标用 `@组名` 引用 |
+| `/api/stats` | GET | 新增 `control_plane_passed`、`nic_rx_pps`/`nic_rx_total`/`nic_rx_dropped`/`xdp_unseen`（v0.5.9） |
 | `/api/attack-events?aggregate=true&window_s=N` | GET | 攻击事件聚合：按 源 IP + 规则 + 协议 合并（hits 降序），返回 `hits`/`first_seen_ns`/`dst_ports`；`window_s` 限定时间窗口 |
 | `/` | GET | Web Dashboard（Vue 3 单文件 SPA，`console/` 构建后嵌入 `xuanarmor/web/app.html`） |
 | `/api/stats` | GET | 运行统计 |

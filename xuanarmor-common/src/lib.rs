@@ -81,9 +81,16 @@ pub struct DropEvent {
     pub src_ip: [u8; 16],
     pub family: u8,
     pub protocol: u8,
+    /// 最终命中规则（BLACKLIST 表示包是被黑名单丢的）
     pub rule_id: u16,
+    /// 原始触发规则（v0.5.9）：被黑名单丢弃时，这里放该黑名单条目的封禁原因
+    /// （自适应 / 速率限制 / SYN Flood …），0 表示没有更早的原因。
+    ///
+    /// 生产实测：一次 SYN Flood 打出 165 万包，1 秒后自适应拉黑，
+    /// 之后所有事件都记成 BLACKLIST，控制台「攻击类型」永远只有一种——
+    /// 这个字段保留根因，让归因不再被“最外层”吞掉。
+    pub origin_rule: u16,
     pub dst_port: u16,
-    pub padding: [u8; 2],
 }
 
 /// 命中规则 ID 枚举
@@ -106,6 +113,17 @@ pub mod rules {
     pub const FRAGMENT: u16 = 14;
     /// 按「协议 + 目的端口」聚合限速命中（v0.5.0，防伪造源绕过）
     pub const PORT_RATE: u16 = 15;
+
+    /// 归因用：返回“有效规则”——黑名单命中时回退到原始封禁原因。
+    ///
+    /// 控制台与事件列表的「攻击类型」都应该用这个值，而不是直接用 rule_id。
+    pub fn effective_rule(rule_id: u16, origin_rule: u16) -> u16 {
+        if rule_id == BLACKLIST && origin_rule != 0 {
+            origin_rule
+        } else {
+            rule_id
+        }
+    }
 }
 
 /// 黑名单条目
@@ -247,6 +265,8 @@ pub struct GlobalStats {
     pub port_rate_blocked: u64,
     /// 连接跟踪模块拦截计数
     pub conn_track_blocked: u64,
+    /// 控制台端口豁免放行的包数（v0.5.9）。这些包既不受黑名单也不受 flood 规则影响。
+    pub control_plane_passed: u64,
     /// XDP_TX 回包数量（SYN Cookie 挑战应答，v0.5.6）。
     ///
     /// 这类包既不放行也不丢弃：以前只记 syn_flood_blocked，导致
@@ -258,6 +278,10 @@ pub struct GlobalStats {
     pub trust_drop_sample: u32,
     /// 黑名单命中采样计数（per-CPU）
     pub blacklist_hit_sample: u32,
+    /// 黑名单事件上报采样计数（v0.5.9）：黑名单命中默认不发 RingBuf 事件（防刷爆），
+    /// 但这样控制台完全看不到被黑名单丢掉的流量。改为 1/N 采样上报，
+    /// 配合 DropEvent.origin_rule 还原攻击类型。
+    pub blacklist_event_sample: u32,
     /// TOP_ATTACKERS 热榜采样计数（per-CPU）
     pub top_attacker_sample: u32,
 }
@@ -316,8 +340,17 @@ pub struct RuntimeConfig {
     /// 是否存在「所有目标」防护项目（v0.5.8）：1 时数据面多查两档通配键（addr=0）。
     /// 没有通配项目时保持 0，热路径完全不多查。
     pub project_wildcard: u8,
+    /// 显式填充（保持后续 u16 对齐）
+    pub padding1: [u8; 1],
+    /// 控制台/API 端口豁免（v0.5.9）：非 0 时，目的端口等于它的 TCP 包直接放行，
+    /// 不参与黑名单/flood/限速判定。
+    ///
+    /// 生产事故：管理员与攻击流量共用出口 IP 时，自适应把该 IP 拉黑后
+    /// 管理员连自己的控制台都打不开（自锁）。这个方法把管理面从数据面判定里摘出来，
+    /// 代价是控制台端口不再受 XDP 防护，必须靠来源限制与 axum 限流兜底。
+    pub control_plane_port: u16,
     /// 显式尾部填充，保证 repr(C) 无隐式未初始化 padding
-    pub padding: [u8; 1],
+    pub padding: [u8; 4],
 }
 
 /// 采样数据包日志（由 eBPF 通过 Ring Buffer 上报）

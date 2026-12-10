@@ -66,6 +66,8 @@ struct PacketCtx<'a> {
     trust_enabled: u8,
     /// 端口聚合限速是否跳过临时端口（0=全部统计，1=只统计服务端口）
     port_rate_skip_ephemeral: u8,
+    /// 被黑名单丢弃时的原始封禁原因（0 = 非黑名单路径），用于事件归因（v0.5.9）
+    origin_rule: u16,
 }
 
 #[xdp]
@@ -113,6 +115,7 @@ fn try_xuanarmor(ctx: &XdpContext) -> u32 {
         packet_log_sample_rate: 0,
         trust_enabled: 0,
         port_rate_skip_ephemeral: 0,
+        origin_rule: 0,
     };
 
     match unsafe { (*eth).proto } {
@@ -161,6 +164,22 @@ fn try_xuanarmor(ctx: &XdpContext) -> u32 {
     if is_whitelisted(&src_key) {
         unsafe { with_stats(|s| s.total_passed += 1) };
         trust_pass_sampled(&src_key, pc.now_ns, pc.trust_add_divisor, pc.trust_enabled);
+        return xdp_action::XDP_PASS;
+    }
+
+    // 控制台端口豁免（v0.5.9）：管理面不能被数据面策略打死。
+    // 生产事故：管理员与攻击流量共用出口 IP，被自适应拉黑后连控制台都打不开。
+    // 只豁免 TCP（HTTP/API），并单独计数，便于判断是否被滥用。
+    if runtime.control_plane_port != 0
+        && pc.protocol == parser::IPPROTO_TCP
+        && pc.dport == runtime.control_plane_port
+    {
+        unsafe {
+            with_stats(|s| {
+                s.total_passed += 1;
+                s.control_plane_passed += 1;
+            });
+        }
         return xdp_action::XDP_PASS;
     }
 
@@ -335,10 +354,22 @@ fn drop_packet(pc: &PacketCtx) -> u32 {
         let next = prev.saturating_add(if sampled { 16 } else { 1 });
         let _ = TOP_ATTACKERS.insert(pc.src, &next, 0);
     }
-    // 黑名单命中已由 BLACKLIST hit_count/全局统计覆盖，跳过 RingBuf 事件，
-    // 避免持续封禁流量把 RingBuf 写满。
+    // 黑名单命中：默认不发事件（避免持续封禁流量把 RingBuf 写满），
+    // 但完全不发会让控制台“看不到被黑名单丢掉的流量”，归因也就断了。
+    // v0.5.9 改为 1/1024 采样上报，事件里带 origin_rule（原始封禁原因）。
     if pc.rule_id != rules::BLACKLIST {
         emit_drop_event(pc);
+    } else {
+        let mut due = false;
+        unsafe {
+            with_stats(|s| {
+                s.blacklist_event_sample = s.blacklist_event_sample.wrapping_add(1);
+                due = s.blacklist_event_sample & 0x3ff == 0;
+            });
+        }
+        if due {
+            emit_drop_event(pc);
+        }
     }
     if pc.tcp_reset_on_drop != 0 && pc.protocol == parser::IPPROTO_TCP {
         tcp_reset::reply_tcp_rst(pc.ctx, pc.ip_hdr_len)
@@ -837,8 +868,10 @@ fn check_rate_limit_drop(pc: &mut PacketCtx) -> u32 {
 
 #[inline(never)]
 fn check_blacklist_drop(pc: &mut PacketCtx) -> u32 {
-    if blacklist::is_blacklisted(pc.src, pc.now_ns) {
+    if let Some(reason) = blacklist::is_blacklisted(pc.src, pc.now_ns) {
         pc.rule_id = rules::BLACKLIST;
+        // 保留根因：控制台据此把“被黑名单丢”还原成 自适应/限速/SYN Flood 等
+        pc.origin_rule = reason as u16;
         unsafe {
             with_stats(|s| {
                 s.total_dropped += 1;
@@ -1159,6 +1192,7 @@ fn emit_drop_event(pc: &PacketCtx) {
             (*event).family = pc.src.family;
             (*event).protocol = pc.protocol;
             (*event).rule_id = pc.rule_id;
+            (*event).origin_rule = pc.origin_rule;
             (*event).dst_port = pc.dport;
         }
         entry.submit(0);

@@ -375,6 +375,19 @@ const todos = computed<TodoItem[]>(() => {
       </div>
     </div>
 
+    <!-- v0.5.9：主机侧只看到“到达 XDP”的流量；网卡收包明显更多说明上游已丢，
+         反过来 XDP 处理数远小于网卡说明防护链路可能没挂上。两种情况都需要显式提示。 -->
+    <div
+      v-if="(s?.xdp_unseen || 0) > 1000 || ((s?.nic_rx_pps || 0) > 0 && (s?.nic_rx_pps || 0) > (s?.current_pps || 0) * 3)"
+      class="panel-note warn-note"
+    >
+      <b>链路提示</b>
+      网卡收包 <span class="mono">{{ fmtInt(s?.nic_rx_pps || 0) }}</span> pps /
+      XDP 处理 <span class="mono">{{ fmtInt(s?.current_pps || 0) }}</span> pps；
+      本次运行有 <span class="mono">{{ fmtInt(s?.xdp_unseen || 0) }}</span> 个包没进防护链路。
+      可能是上游清洗已吸收攻击（主机侧看不到），或 XDP 未挂载——请对照「是否挂载」与网卡丢包数。
+    </div>
+
     <!-- 盾甲态势：第一屏只回答三件事 —— 现在什么状态、进来多少、挡掉多少 -->
     <HeroStatus
       :pps="s?.current_pps || 0"

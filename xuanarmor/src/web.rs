@@ -2111,6 +2111,8 @@ async fn attack_events_handler(
         last_ns: u64,
         seq: u64,
         ports: Vec<u16>,
+        /// 该组事件是否都来自黑名单丢弃（v0.5.9）
+        rule_id_all_blocked: bool,
     }
     let mut agg: Vec<Agg> = Vec::new();
     let mut agg_index: std::collections::HashMap<(String, u16, u8), usize> =
@@ -2134,7 +2136,10 @@ async fn attack_events_handler(
             }
             None => "unknown".to_string(),
         };
-        let rule_name = rule_display_name(e.rule_id);
+        // 归因（v0.5.9）：被黑名单丢弃时回退到原始封禁原因，
+        // 否则一次 SYN Flood 之后所有事件都被记成「黑名单」，看不出攻击类型。
+        let eff_rule = xuanarmor_common::rules::effective_rule(e.rule_id, e.origin_rule);
+        let rule_name = rule_display_name(eff_rule);
         if let Some(proto) = q.protocol {
             if e.protocol != proto {
                 continue;
@@ -2154,7 +2159,7 @@ async fn attack_events_handler(
             }
         }
         if q.aggregate {
-            let key = (src_ip.clone(), e.rule_id, e.protocol);
+            let key = (src_ip.clone(), eff_rule, e.protocol);
             if let Some(&idx) = agg_index.get(&key) {
                 let item = &mut agg[idx];
                 item.hits += 1;
@@ -2168,13 +2173,14 @@ async fn attack_events_handler(
                 agg.push(Agg {
                     src_ip: src_ip.clone(),
                     rule_name,
-                    rule_id: e.rule_id,
+                    rule_id: eff_rule,
                     protocol: e.protocol,
                     hits: 1,
                     first_ns: ts,
                     last_ns: ts,
                     seq,
                     ports: vec![e.dst_port],
+                    rule_id_all_blocked: e.rule_id == xuanarmor_common::rules::BLACKLIST,
                 });
             }
             continue;
@@ -2185,7 +2191,10 @@ async fn attack_events_handler(
             "timestamp_ns": ts,
             "src_ip": src_ip,
             "protocol": e.protocol,
-            "rule_id": e.rule_id,
+            // effective：用于展示的攻击类型；原样字段便于排查
+            "rule_id": eff_rule,
+            "final_rule_id": e.rule_id,
+            "blocked": e.rule_id == xuanarmor_common::rules::BLACKLIST,
             "rule_name": rule_name,
             "dst_port": e.dst_port,
             // Ring Buffer 只上报 DROP 事件
@@ -2209,6 +2218,7 @@ async fn attack_events_handler(
                     "rule_id": a.rule_id,
                     "rule_name": a.rule_name,
                     "hits": a.hits,
+                    "blocked": a.rule_id_all_blocked,
                     "dst_ports": a.ports,
                     "dst_port": a.ports.first().copied().unwrap_or(0),
                     "action": "DROP",

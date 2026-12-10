@@ -7,6 +7,36 @@ use xuanarmor_common::{DropEvent, IpKey};
 
 use crate::timeseries::TimeSeriesWindow;
 
+/// 累计计数器基线（v0.5.9）：落盘保存，重启后相加，避免看板总量归零。
+///
+/// 只保存“累计型”计数；PPS/DPS、Top 榜、信任分布等瞬时量不持久化。
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct PersistedTotals {
+    pub total_packets: u64,
+    pub total_passed: u64,
+    pub total_dropped: u64,
+    pub xdp_tx_challenged: u64,
+    pub control_plane_passed: u64,
+    pub blacklist_blocked: u64,
+    pub rate_limited: u64,
+    pub syn_flood_blocked: u64,
+    pub l7_blocked: u64,
+    pub adaptive_blocked: u64,
+    pub udp_flood_blocked: u64,
+    pub icmp_flood_blocked: u64,
+    pub geoip_blocked: u64,
+    pub conn_track_blocked: u64,
+    pub port_rate_blocked: u64,
+    pub fragment_blocked: u64,
+    pub tcp_rst_sent: u64,
+    pub tcp_rst_fail: u64,
+    pub tcp_rst_attempt: u64,
+    pub tcp_dropped: u64,
+    pub udp_dropped: u64,
+    pub icmp_dropped: u64,
+    pub other_dropped: u64,
+}
+
 #[derive(Debug)]
 pub struct Stats {
     pub total_packets: AtomicU64,
@@ -14,6 +44,17 @@ pub struct Stats {
     pub total_passed: AtomicU64,
     /// XDP_TX 回包（SYN Cookie 挑战应答），既非 pass 也非 drop
     pub xdp_tx_challenged: AtomicU64,
+    /// 控制台端口豁免放行的包数（v0.5.9）
+    pub control_plane_passed: AtomicU64,
+    /// 上次进程退出前落盘的累计基线（v0.5.9）：对外展示 = baseline + 当前 eBPF 计数
+    pub baseline: Mutex<PersistedTotals>,
+    /// 网卡层计数（v0.5.9）：来自 /proc/net/dev，用来暴露「上游已丢/内核没送到 XDP」。
+    /// 主机侧 pps 只反映到达 XDP 的流量，被云清洗或链路丢掉的包在这里也能看出来。
+    pub nic_rx_total: AtomicU64,
+    pub nic_rx_dropped: AtomicU64,
+    pub nic_rx_pps: AtomicU64,
+    /// 启动时的网卡计数，用于算「本次运行以来」的干净增量
+    pub nic_rx_start: AtomicU64,
     pub blacklist_blocked: AtomicU64,
     pub rate_limited: AtomicU64,
     pub syn_flood_blocked: AtomicU64,
@@ -65,6 +106,62 @@ pub struct Stats {
     pub timeseries: Arc<RwLock<TimeSeriesWindow>>,
 }
 
+impl Stats {
+    /// 读取当前累计计数（用于落盘：写入 baseline + 当前值）。
+    pub fn current_totals(&self) -> PersistedTotals {
+        let base = self.baseline.lock().map(|g| g.clone()).unwrap_or_default();
+        let cur = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        PersistedTotals {
+            total_packets: base.total_packets.saturating_add(cur(&self.total_packets)),
+            total_passed: base.total_passed.saturating_add(cur(&self.total_passed)),
+            total_dropped: base.total_dropped.saturating_add(cur(&self.total_dropped)),
+            xdp_tx_challenged: base.xdp_tx_challenged.saturating_add(cur(&self.xdp_tx_challenged)),
+            control_plane_passed: base
+                .control_plane_passed
+                .saturating_add(cur(&self.control_plane_passed)),
+            blacklist_blocked: base.blacklist_blocked.saturating_add(cur(&self.blacklist_blocked)),
+            rate_limited: base.rate_limited.saturating_add(cur(&self.rate_limited)),
+            syn_flood_blocked: base
+                .syn_flood_blocked
+                .saturating_add(cur(&self.syn_flood_blocked)),
+            l7_blocked: base.l7_blocked.saturating_add(cur(&self.l7_blocked)),
+            adaptive_blocked: base
+                .adaptive_blocked
+                .saturating_add(cur(&self.adaptive_blocked)),
+            udp_flood_blocked: base
+                .udp_flood_blocked
+                .saturating_add(cur(&self.udp_flood_blocked)),
+            icmp_flood_blocked: base
+                .icmp_flood_blocked
+                .saturating_add(cur(&self.icmp_flood_blocked)),
+            geoip_blocked: base.geoip_blocked.saturating_add(cur(&self.geoip_blocked)),
+            conn_track_blocked: base
+                .conn_track_blocked
+                .saturating_add(cur(&self.conn_track_blocked)),
+            port_rate_blocked: base
+                .port_rate_blocked
+                .saturating_add(cur(&self.port_rate_blocked)),
+            fragment_blocked: base
+                .fragment_blocked
+                .saturating_add(cur(&self.fragment_blocked)),
+            tcp_rst_sent: base.tcp_rst_sent.saturating_add(cur(&self.tcp_rst_sent)),
+            tcp_rst_fail: base.tcp_rst_fail.saturating_add(cur(&self.tcp_rst_fail)),
+            tcp_rst_attempt: base.tcp_rst_attempt.saturating_add(cur(&self.tcp_rst_attempt)),
+            tcp_dropped: base.tcp_dropped.saturating_add(cur(&self.tcp_dropped)),
+            udp_dropped: base.udp_dropped.saturating_add(cur(&self.udp_dropped)),
+            icmp_dropped: base.icmp_dropped.saturating_add(cur(&self.icmp_dropped)),
+            other_dropped: base.other_dropped.saturating_add(cur(&self.other_dropped)),
+        }
+    }
+
+    /// 启动时装入基线（eBPF 计数从 0 开始，展示时相加）。
+    pub fn set_baseline(&self, totals: PersistedTotals) {
+        if let Ok(mut g) = self.baseline.lock() {
+            *g = totals;
+        }
+    }
+}
+
 impl Default for Stats {
     fn default() -> Self {
         Self {
@@ -72,6 +169,12 @@ impl Default for Stats {
             total_dropped: AtomicU64::new(0),
             total_passed: AtomicU64::new(0),
             xdp_tx_challenged: AtomicU64::new(0),
+            control_plane_passed: AtomicU64::new(0),
+            baseline: Mutex::new(PersistedTotals::default()),
+            nic_rx_total: AtomicU64::new(0),
+            nic_rx_dropped: AtomicU64::new(0),
+            nic_rx_pps: AtomicU64::new(0),
+            nic_rx_start: AtomicU64::new(0),
             blacklist_blocked: AtomicU64::new(0),
             rate_limited: AtomicU64::new(0),
             syn_flood_blocked: AtomicU64::new(0),
@@ -235,8 +338,8 @@ mod tests {
             family: 4,
             protocol: 6,
             rule_id: 1,
+            origin_rule: 0,
             dst_port: port,
-            padding: [0u8; 2],
         }
     }
 

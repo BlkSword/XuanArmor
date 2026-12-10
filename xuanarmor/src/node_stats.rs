@@ -36,6 +36,19 @@ pub(crate) struct StatsResponse {
     tcp_rst_attempt: u64,
     /// XDP_TX 挑战应答数量；total_packets = passed + dropped + xdp_tx_challenged
     xdp_tx_challenged: u64,
+    /// 控制台端口豁免放行的包数（v0.5.9）
+    control_plane_passed: u64,
+    /// 网卡层收包速率与总量（来自 /proc/net/dev，v0.5.9）。
+    ///
+    /// `nic_rx_pps` 远大于 XDP 的 `current_pps` 时，说明包到了网卡但没被防护程序看到（未挂载/被摘）；
+    /// 反过来主机只看到很小流量而业务方报被打，则说明上游云清洗已经吸收（主机侧不可见）。
+    nic_rx_pps: u64,
+    /// 本次运行以来网卡收包增量
+    nic_rx_total: u64,
+    /// 网卡侧 rx_dropped（含上游/驱动丢包）
+    nic_rx_dropped: u64,
+    /// 网卡收包 - XDP 已处理：非 0 说明有包没进防护链路
+    xdp_unseen: u64,
     tcp_dropped: u64,
     udp_dropped: u64,
     icmp_dropped: u64,
@@ -94,29 +107,47 @@ pub(crate) async fn snapshot(stats: &Arc<Stats>) -> StatsResponse {
     top_ports.sort_by_key(|p| std::cmp::Reverse(p.count));
     top_ports.truncate(10);
 
+    // v0.5.9：对外展示 = 上次落盘基线 + 本次运行计数（eBPF 计数随重载归零）
+    let base = stats.baseline.lock().map(|g| g.clone()).unwrap_or_default();
+    let t = |a: &std::sync::atomic::AtomicU64, b: u64| b.saturating_add(a.load(Ordering::Relaxed));
     StatsResponse {
-        total_packets: stats.total_packets.load(Ordering::Relaxed),
-        total_passed: stats.total_passed.load(Ordering::Relaxed),
-        total_dropped: stats.total_dropped.load(Ordering::Relaxed),
+        total_packets: t(&stats.total_packets, base.total_packets),
+        total_passed: t(&stats.total_passed, base.total_passed),
+        total_dropped: t(&stats.total_dropped, base.total_dropped),
         current_pps: stats.current_pps.load(Ordering::Relaxed),
         current_dps: stats.current_dps.load(Ordering::Relaxed),
-        blacklist_blocked: stats.blacklist_blocked.load(Ordering::Relaxed),
-        rate_limited: stats.rate_limited.load(Ordering::Relaxed),
-        syn_flood_blocked: stats.syn_flood_blocked.load(Ordering::Relaxed),
-        l7_blocked: stats.l7_blocked.load(Ordering::Relaxed),
-        adaptive_blocked: stats.adaptive_blocked.load(Ordering::Relaxed),
-        udp_flood_blocked: stats.udp_flood_blocked.load(Ordering::Relaxed),
-        icmp_flood_blocked: stats.icmp_flood_blocked.load(Ordering::Relaxed),
-        geoip_blocked: stats.geoip_blocked.load(Ordering::Relaxed),
-        conn_track_blocked: stats.conn_track_blocked.load(Ordering::Relaxed),
-        tcp_rst_sent: stats.tcp_rst_sent.load(Ordering::Relaxed),
-        tcp_rst_fail: stats.tcp_rst_fail.load(Ordering::Relaxed),
-        tcp_rst_attempt: stats.tcp_rst_attempt.load(Ordering::Relaxed),
-        xdp_tx_challenged: stats.xdp_tx_challenged.load(Ordering::Relaxed),
-        tcp_dropped: stats.tcp_dropped.load(Ordering::Relaxed),
-        udp_dropped: stats.udp_dropped.load(Ordering::Relaxed),
-        icmp_dropped: stats.icmp_dropped.load(Ordering::Relaxed),
-        other_dropped: stats.other_dropped.load(Ordering::Relaxed),
+        blacklist_blocked: t(&stats.blacklist_blocked, base.blacklist_blocked),
+        rate_limited: t(&stats.rate_limited, base.rate_limited),
+        syn_flood_blocked: t(&stats.syn_flood_blocked, base.syn_flood_blocked),
+        l7_blocked: t(&stats.l7_blocked, base.l7_blocked),
+        adaptive_blocked: t(&stats.adaptive_blocked, base.adaptive_blocked),
+        udp_flood_blocked: t(&stats.udp_flood_blocked, base.udp_flood_blocked),
+        icmp_flood_blocked: t(&stats.icmp_flood_blocked, base.icmp_flood_blocked),
+        geoip_blocked: t(&stats.geoip_blocked, base.geoip_blocked),
+        conn_track_blocked: t(&stats.conn_track_blocked, base.conn_track_blocked),
+        tcp_rst_sent: t(&stats.tcp_rst_sent, base.tcp_rst_sent),
+        tcp_rst_fail: t(&stats.tcp_rst_fail, base.tcp_rst_fail),
+        tcp_rst_attempt: t(&stats.tcp_rst_attempt, base.tcp_rst_attempt),
+        xdp_tx_challenged: t(&stats.xdp_tx_challenged, base.xdp_tx_challenged),
+        control_plane_passed: t(&stats.control_plane_passed, base.control_plane_passed),
+        nic_rx_pps: stats.nic_rx_pps.load(Ordering::Relaxed),
+        nic_rx_total: stats
+            .nic_rx_total
+            .load(Ordering::Relaxed)
+            .saturating_sub(stats.nic_rx_start.load(Ordering::Relaxed)),
+        nic_rx_dropped: stats.nic_rx_dropped.load(Ordering::Relaxed),
+        xdp_unseen: {
+            // 只和“本次运行”的 XDP 计数比：基线是历史累计，混在一起会失真
+            let nic_delta = stats
+                .nic_rx_total
+                .load(Ordering::Relaxed)
+                .saturating_sub(stats.nic_rx_start.load(Ordering::Relaxed));
+            nic_delta.saturating_sub(stats.total_packets.load(Ordering::Relaxed))
+        },
+        tcp_dropped: t(&stats.tcp_dropped, base.tcp_dropped),
+        udp_dropped: t(&stats.udp_dropped, base.udp_dropped),
+        icmp_dropped: t(&stats.icmp_dropped, base.icmp_dropped),
+        other_dropped: t(&stats.other_dropped, base.other_dropped),
         top_attackers,
         top_ports,
         trust_trusted: stats.trust_trusted.load(Ordering::Relaxed),
@@ -126,8 +157,8 @@ pub(crate) async fn snapshot(stats: &Arc<Stats>) -> StatsResponse {
         danger_level: stats.danger_level.load(Ordering::Relaxed),
         xdp_attached: stats.xdp_attached.load(Ordering::Relaxed),
         xdp_mode: stats.xdp_mode_str().to_string(),
-        port_rate_blocked: stats.port_rate_blocked.load(Ordering::Relaxed),
-        fragment_blocked: stats.fragment_blocked.load(Ordering::Relaxed),
+        port_rate_blocked: t(&stats.port_rate_blocked, base.port_rate_blocked),
+        fragment_blocked: t(&stats.fragment_blocked, base.fragment_blocked),
     }
 }
 

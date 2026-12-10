@@ -95,6 +95,13 @@ pub struct Config {
     /// 关闭后，即使本机 CLI 也必须携带 Token（适合控制台只经反向代理暴露的部署）。
     #[serde(default)]
     pub trust_loopback: Option<bool>,
+    /// 控制台端口是否豁免数据面策略（v0.5.9，默认 true）。
+    ///
+    /// 开启后，目的端口 = web_port 的 TCP 包直接放行，不参与黑名单/flood/限速判定。
+    /// 这样即便管理员与攻击流量共用出口 IP、该 IP 已被自适应拉黑，仍能打开控制台自救。
+    /// 代价：控制台端口不受 XDP 防护，必须限制来源（安全组/VPN）并依赖 axum 限流。
+    #[serde(default = "default_true")]
+    pub protect_control_port: bool,
     #[serde(default)]
     pub api_token: Option<String>,
     /// 只读 Token（v0.5.0）：仅允许 GET/HEAD，适合监控系统 / 只读大屏。
