@@ -358,7 +358,12 @@ fn harden_config_permissions(path: &str) {
             "配置文件权限 {:o} 过宽（含明文 token），已自动收紧为 600: {path}",
             mode
         ),
-        Err(e) => warn!("配置文件权限 {:o} 过宽且收紧失败（{e}）: {path}", mode),
+        Err(e) => warn!(
+            "配置文件权限 {:o} 过宽且收紧失败（{e}）: {path}；\
+             若 unit 启用了 ProtectSystem=strict，服务内无法修改 /etc，\
+             请在宿主机执行 `chmod 600 {}`（安装脚本已包含该步骤）",
+            mode, path
+        ),
     }
 }
 

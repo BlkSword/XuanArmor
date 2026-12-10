@@ -364,6 +364,8 @@ do_uninstall() {
         rm -f "$SERVICE_FILE"
         systemctl disable --now 'run-xuanarmor\x2dbpf.mount' 2>/dev/null || true
         rm -f '/etc/systemd/system/run-xuanarmor\x2dbpf.mount'
+    # 配置文件含明文 api_token，收紧权限（systemd ProtectSystem=strict 下服务内无法 chmod）
+    chmod 600 "$CONFIG_FILE" 2>/dev/null || true
         systemctl daemon-reload 2>/dev/null || true
     fi
     rm -f "$INSTALL_BIN"
