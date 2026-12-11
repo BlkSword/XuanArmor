@@ -245,7 +245,10 @@ fn default_alert_cooldown_s() -> u64 {
 /// 审计日志持久化配置。
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuditConfig {
-    #[serde(default = "default_false")]
+    /// 默认开启（v0.5.9）：审计是安全产品的基本能力，默认关会让
+    /// 「校验审计链」形同虚设。开启后写操作落 JSON Lines 并维护哈希链；
+    /// 文件不可写时自动回退内存后端并告警，不影响启动。
+    #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default = "default_audit_path")]
     pub path: String,
@@ -256,7 +259,7 @@ pub struct AuditConfig {
 impl Default for AuditConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             path: default_audit_path(),
             max_size_mb: default_audit_max_size_mb(),
         }

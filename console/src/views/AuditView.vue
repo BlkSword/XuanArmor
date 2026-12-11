@@ -119,7 +119,10 @@ watch([q, actor], () => {
 onBeforeUnmount(() => {
   if (filterTimer) window.clearTimeout(filterTimer)
 })
-onMounted(load)
+onMounted(() => {
+  load()
+  probeAuditBackend()
+})
 
 function prevPage() {
   if (page.value <= 1) return
@@ -139,18 +142,36 @@ function applyLive() {
   load()
 }
 
+/** 文件审计后端是否启用（进入页面静默探测，用于显示状态条与启用指引）。 */
+const auditEnabled = ref<boolean | null>(null)
+const auditPath = ref('')
+async function probeAuditBackend() {
+  try {
+    const r = await api.auditVerify()
+    auditEnabled.value = r.enabled !== false
+    auditPath.value = r.path || ''
+  } catch {
+    auditEnabled.value = null
+  }
+}
+
 /** v0.5.0：校验审计哈希链，任何改写/删除/插入都会在断点处被发现。 */
 async function verifyChain() {
   verifying.value = true
   try {
     const r = await api.auditVerify()
     if (r.enabled === false) {
+      auditEnabled.value = false
       verifyResult.value = {
         tone: 'warn',
         label: '文件审计未启用',
-        detail: r.message || '开启 [audit].enabled 后可用哈希链校验',
+        detail:
+          '当前只有内存审计（重启即丢），无法校验哈希链。' +
+          '开启方法：在 /etc/xuanarmor/config.toml 加入 [audit] 段并设置 enabled = true、' +
+          'path = "/var/log/xuanarmor/audit.log"，然后 systemctl restart xuanarmor。' +
+          'v0.5.9 起该配置默认开启。',
       }
-      toast('文件审计未启用', r.message || '开启 [audit].enabled 后可用哈希链校验', 'warn')
+      toast('文件审计未启用', '需要在 config.toml 开启 [audit].enabled 后重启', 'warn')
     } else if (!r.ok) {
       verifyResult.value = {
         tone: 'danger',
@@ -188,12 +209,29 @@ async function verifyChain() {
         </div>
       </div>
       <div class="page-actions">
+        <span
+          v-if="auditEnabled !== null"
+          class="tag"
+          :class="auditEnabled ? 'tag-ok' : 'tag-warn'"
+          :title="auditEnabled ? '操作审计写入文件并维护哈希链' : '当前仅内存审计，重启即丢'";
+        >
+          {{ auditEnabled ? '文件审计已启用' : '文件审计未启用' }}
+        </span>
         <span class="live">SSE 推送</span>
         <button class="btn btn-sm" type="button" :disabled="verifying" @click="verifyChain">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6l7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
           {{ verifying ? '校验中…' : '校验审计链' }}
         </button>
       </div>
+    </div>
+
+    <div v-if="auditEnabled === false" class="panel-note warn-note">
+      <b>文件审计未启用</b>
+      当前审计只存在内存里（重启即丢），哈希链校验不可用。
+      启用方式：在 <span class="mono">/etc/xuanarmor/config.toml</span> 写入
+      <span class="mono">[audit]</span> 段并设 <span class="mono">enabled = true</span>、
+      <span class="mono">path = "/var/log/xuanarmor/audit.log"</span>，然后
+      <span class="mono">systemctl restart xuanarmor</span>（v0.5.9 起该配置默认开启）。
     </div>
 
     <div class="kpis">

@@ -113,11 +113,12 @@ refuse_memory_mb = 256      # 低于该值：直接拒绝启动；可临时用 X
 
 # ── 审计 ─────────────────────────────────────────────────────────────
 
-# 审计日志持久化（默认关闭；开启后操作审计会写入 JSON Lines 文件）
+# 审计日志持久化（v0.5.9 起默认开启；写操作审计落 JSON Lines 文件并维护哈希链）
+# 文件不可写时自动回退内存后端并告警，不会阻塞启动。
 # v0.5.0 起文件后端每条记录带 seq/prev_hash/hash 哈希链，可用 GET /api/audit/verify 校验；
 # 进程重启后自动从文件尾部恢复链。超过 max_size_mb 轮转为 audit.log.1~.3。
 [audit]
-enabled = false
+enabled = true
 path = "/var/log/xuanarmor/audit.log"
 max_size_mb = 100
 

@@ -380,6 +380,8 @@ sudo bash scripts/benchmark.sh
   **v0.5.0 起默认开启**；覆盖 TCP/UDP/ICMP 与非首片分片，命中计 `port_rate_blocked`）。
 - `[[ip_groups]]`：命名 IP 组（v0.5.8）。名单（whitelist/blacklist）与防护项目 `target_ips` 可用 `@组名` 引用；
   控制台可增删改，持久化在 redb 的 `ip_groups` 表（配置为空时以 redb 为准）。
+- `[audit]`：文件审计（v0.5.9 起默认 `enabled = true`）。写 JSON Lines 并维护 `seq/prev_hash/hash` 哈希链，
+  `GET /api/audit/verify` 校验；文件不可写时回退内存后端。
 - `[protection_projects]`：防护项目分组（v0.4.6 起 PASS/DROP 数据面生效，DEFEND 按 `enabled_modules` 位图过滤全局防御模块）。
 - `[hub]`：分布式 Hub 同步配置（v0.4.2）。
 - `[packet_log]`：采样包日志（v0.4.2）。
