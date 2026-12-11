@@ -323,9 +323,15 @@ impl AuditBackend for FileAuditBackend {
                 },
             };
         if need_open {
-            let file = OpenOptions::new()
-                .create(true)
-                .append(true)
+            let mut opts = OpenOptions::new();
+            opts.create(true).append(true);
+            // 审计日志含操作者/来源 IP/详情，创建时收紧到 0600（仅 root 可读）。
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let file = opts
                 .open(&self.path)
                 .await
                 .with_context(|| format!("cannot open audit log: {}", self.path.display()))?;
