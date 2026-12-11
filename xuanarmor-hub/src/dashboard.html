@@ -694,6 +694,67 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
   }
   .spinning { animation: none; }
 }
+/* ---- 详情抽屉（v0.5.9：节点 / 策略 / 规则包 / 审计链共用） ---- */
+.drawer-overlay {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(3, 7, 14, 0.55);
+  opacity: 0; transition: opacity 180ms ease;
+}
+.drawer-overlay.show { opacity: 1; }
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 61;
+  width: min(480px, 94vw);
+  display: flex; flex-direction: column;
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  border-left: 1px solid var(--border);
+  transform: translateX(102%);
+  transition: transform 220ms cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+.drawer.show { transform: none; }
+.drawer-head {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 16px 18px 13px;
+  border-bottom: 1px solid var(--border);
+}
+.drawer-head .col { min-width: 0; flex: 1; }
+.drawer-title { font-size: var(--fs-title); font-weight: 600; }
+.drawer-sub { margin-top: 3px; font-size: 12px; color: var(--text-3); }
+.drawer-body {
+  flex: 1; overflow: auto;
+  padding: 14px 18px; display: flex; flex-direction: column; gap: 12px;
+}
+.kv { display: grid; grid-template-columns: 92px 1fr; gap: 8px 12px; font-size: 12.5px; }
+.kv dt { color: var(--text-3); }
+.kv dd { margin: 0; word-break: break-all; }
+.json-pre {
+  margin: 0; padding: 12px;
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-all;
+  max-height: 62vh; overflow: auto;
+}
+.drawer-foot {
+  display: flex; gap: 8px; align-items: center;
+  padding: 12px 18px; border-top: 1px solid var(--border);
+}
+
+/* ---- 规则包 ---- */
+.rules-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 10px; padding: 14px 18px 16px;
+}
+.rule-cell {
+  padding: 10px 12px; border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.rule-cell .rc-label { font-size: var(--fs-micro); color: var(--text-3); }
+.rule-cell .rc-value { margin-top: 4px; font-family: var(--font-mono); font-size: 17px; font-weight: 600; }
+.rule-cell .rc-value.muted { color: var(--text-3); font-weight: 500; }
+
 </style>
 </head>
 <body>
@@ -826,7 +887,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
         <div class="k-value" id="kpi-online">—</div>
         <div class="k-foot" id="kpi-online-foot">等待加载</div>
       </div>
-      <div class="kpi">
+      <div class="kpi" data-kpi="audit" role="button" tabindex="0" title="查看审计链详情" style="cursor: pointer">
         <div class="k-label">审计链状态</div>
         <div class="k-value is-text" id="kpi-audit">—</div>
         <div class="k-foot" id="kpi-audit-foot">等待加载</div>
@@ -906,6 +967,18 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
       </div>
     </section>
 
+    <section class="panel" aria-labelledby="rules-title">
+      <div class="panel-head">
+        <h2 class="panel-title" id="rules-title">规则包</h2>
+        <span class="panel-sub">Hub 统一分发的静态规则，节点按拉取间隔同步</span>
+        <div class="panel-actions">
+          <span class="pill no-dot" id="rules-state">—</span>
+          <button class="btn btn-sm" id="rules-view" type="button">查看 JSON</button>
+        </div>
+      </div>
+      <div class="rules-grid" id="rules-grid"></div>
+    </section>
+
     <footer class="page-foot">
       <span>认证方式：<code>Authorization: Bearer &lt;token&gt;</code>，凭据仅存于本标签页 sessionStorage。</span>
       <span class="spacer"></span>
@@ -913,6 +986,25 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
     </footer>
   </div>
 </main>
+
+<div class="drawer-overlay" id="drawer-overlay" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+  <div class="drawer-head">
+    <div class="col">
+      <div class="drawer-title" id="drawer-title">详情</div>
+      <div class="drawer-sub" id="drawer-sub"></div>
+    </div>
+    <button class="icon-btn" id="drawer-close" type="button" aria-label="关闭详情">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+  <div class="drawer-foot">
+    <button class="btn btn-sm" id="drawer-copy" type="button">复制内容</button>
+    <span class="spacer"></span>
+    <button class="btn btn-sm btn-ghost" id="drawer-done" type="button">关闭</button>
+  </div>
+</aside>
 
 <template id="tpl-nodes-empty">
   <tr><td colspan="3">
@@ -1010,6 +1102,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
     nodes: [],
     stats: null,
     audit: null,
+    rules: null,
     health: null,
     reasonSel: 'all',
     reasonOptions: [],
@@ -1308,6 +1401,9 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
     var frag = document.createDocumentFragment();
     sorted.forEach(function (n) {
       var tr = document.createElement('tr');
+      tr.setAttribute('data-node', n.name || '');
+      tr.style.cursor = 'pointer';
+      tr.title = '查看节点详情';
       var tdName = h('td', 'cell-main');
       tdName.textContent = n.name || '—';
       var tdSeen = h('td');
@@ -1402,6 +1498,9 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
     var frag = document.createDocumentFragment();
     list.forEach(function (p, idx) {
       var tr = document.createElement('tr');
+      tr.setAttribute('data-policy', String(idx));
+      tr.style.cursor = 'pointer';
+      tr.title = '查看策略详情';
 
       var tdIp = h('td');
       var ipEl = h('span', 'ip', fmtIp(p.ip));
@@ -1450,6 +1549,104 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
     });
     tbody.appendChild(frag);
   }
+
+  // ------------------------------------------------------------------ 详情抽屉
+  var drawerCopyText = '';
+  function openDrawer(opts) {
+    var title = $('drawer-title');
+    var sub = $('drawer-sub');
+    var body = $('drawer-body');
+    title.textContent = opts.title || '详情';
+    sub.textContent = opts.sub || '';
+    body.textContent = '';
+    (opts.nodes || []).forEach(function (n) { body.appendChild(n); });
+    drawerCopyText = opts.copyText || '';
+    $('drawer-copy').hidden = !drawerCopyText;
+    $('drawer-overlay').hidden = false;
+    $('drawer').hidden = false;
+    requestAnimationFrame(function () {
+      $('drawer-overlay').classList.add('show');
+      $('drawer').classList.add('show');
+      $('drawer-close').focus();
+    });
+    pushCloseHandler();
+  }
+  function closeDrawer() {
+    if ($('drawer').hidden) return;
+    $('drawer-overlay').classList.remove('show');
+    $('drawer').classList.remove('show');
+    setTimeout(function () {
+      $('drawer-overlay').hidden = true;
+      $('drawer').hidden = true;
+    }, 200);
+  }
+  function drawerKv(rows) {
+    var dl = h('dl', 'kv');
+    rows.forEach(function (r) {
+      dl.appendChild(h('dt', null, r[0]));
+      var dd = h('dd', r[2] ? r[2] : null);
+      if (r[1] && r[1].nodeType) dd.appendChild(r[1]);
+      else dd.textContent = r[1] == null ? '—' : String(r[1]);
+      dl.appendChild(dd);
+    });
+    return dl;
+  }
+  $('drawer-close').addEventListener('click', closeDrawer);
+  $('drawer-done').addEventListener('click', closeDrawer);
+  $('drawer-overlay').addEventListener('click', closeDrawer);
+  $('drawer-copy').addEventListener('click', function () {
+    if (!drawerCopyText) return;
+    var done = function () { toast('ok', '已复制', '内容已放入剪贴板'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(drawerCopyText).then(done).catch(function () { toast('warn', '复制失败', '浏览器拒绝了剪贴板访问'); });
+    } else {
+      toast('warn', '复制失败', '当前环境不支持剪贴板 API');
+    }
+  });
+
+  // ------------------------------------------------------------------ 渲染：规则包
+  function renderRules() {
+    var grid = $('rules-grid');
+    var stateEl = $('rules-state');
+    var btn = $('rules-view');
+    grid.textContent = '';
+    var rules = state.rules;
+    if (!rules) {
+      stateEl.className = 'pill no-dot';
+      stateEl.textContent = '未下发';
+      btn.disabled = true;
+      ['端口 ACL', 'L7 指纹', '防护项目'].forEach(function (label) {
+        grid.appendChild(ruleCell(label, null));
+      });
+      return;
+    }
+    stateEl.className = 'pill ok';
+    stateEl.textContent = '已下发';
+    stateEl.title = rules.updated_at_ns ? '更新于 ' + absTime(rules.updated_at_ns) : '已下发';
+    btn.disabled = false;
+    grid.appendChild(ruleCell('端口 ACL', arrLen(rules.port_acl)));
+    grid.appendChild(ruleCell('L7 指纹', arrLen(rules.l7_patterns)));
+    grid.appendChild(ruleCell('防护项目', arrLen(rules.protection_projects)));
+    grid.appendChild(ruleCell('更新时间', rules.updated_at_ns ? absTime(rules.updated_at_ns) : '—', true));
+  }
+  function arrLen(v) { return Array.isArray(v) ? v.length : 0; }
+  function ruleCell(label, value, isText) {
+    var cell = h('div', 'rule-cell');
+    cell.appendChild(h('div', 'rc-label', label));
+    var val = h('div', 'rc-value' + (value == null || isText ? ' muted' : ''), value == null ? '—' : String(value));
+    cell.appendChild(val);
+    return cell;
+  }
+  $('rules-view').addEventListener('click', function () {
+    if (!state.rules) return;
+    var pre = h('pre', 'json-pre', JSON.stringify(state.rules, null, 2));
+    openDrawer({
+      title: '规则包 JSON',
+      sub: state.rules.updated_at_ns ? '更新于 ' + absTime(state.rules.updated_at_ns) : '当前下发内容',
+      nodes: [pre],
+      copyText: JSON.stringify(state.rules, null, 2)
+    });
+  });
 
   // ------------------------------------------------------------------ 原因筛选下拉
   function buildReasonOptions() {
@@ -1521,6 +1718,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
   }
   function onGlobalKey(ev) {
     if (ev.key !== 'Escape') return false;
+    if (!$('drawer').hidden && $('drawer').classList.contains('show')) { closeDrawer(); return true; }
     if (!$('confirm-modal').hidden && $('confirm-modal').classList.contains('show')) { closeConfirm(); return true; }
     if (!$('token-pop').hidden) { closeTokenPop(); return true; }
     if ($('reason-select').classList.contains('open')) { closeReason(true); return true; }
@@ -1528,15 +1726,92 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
   }
   document.addEventListener('keydown', function (ev) { onGlobalKey(ev); });
 
+  // ------------------------------------------------------------------ 审计链详情
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    var card = ev.target && ev.target.closest ? ev.target.closest('[data-kpi="audit"]') : null;
+    if (!card) return;
+    ev.preventDefault();
+    card.click();
+  });
+  document.addEventListener('click', function (ev) {
+    var card = ev.target.closest ? ev.target.closest('[data-kpi="audit"]') : null;
+    if (!card) return;
+    var a = state.audit;
+    if (!a) return;
+    var rows = [
+      ['状态', !a.enabled ? '未启用（Hub 以 --no-audit 启动）' : (a.ok ? '完好' : '链断裂')],
+      ['审计文件', a.path || '—'],
+      ['已校验', a.enabled ? fmtInt(a.checked || 0) + ' 条' : '—'],
+      ['首个异常', a.enabled && !a.ok && a.first_bad_seq != null ? 'seq ' + a.first_bad_seq : '—']
+    ];
+    openDrawer({
+      title: '审计链',
+      sub: 'SHA-256 哈希链 · 每次刷新自动校验',
+      nodes: [drawerKv(rows)],
+      copyText: a.path || ''
+    });
+  });
+
+  // ------------------------------------------------------------------ 节点详情
+  $('nodes-body').addEventListener('click', function (ev) {
+    var tr = ev.target.closest ? ev.target.closest('tr[data-node]') : null;
+    if (!tr) return;
+    var name = tr.getAttribute('data-node');
+    var node = (state.nodes || []).filter(function (n) { return n.name === name; })[0];
+    if (!node) return;
+    var lastSeen = node.last_seen_ns ? absTime(node.last_seen_ns) : '—';
+    var ago = node.last_seen_ns ? relTime(node.last_seen_ns) : '—';
+    openDrawer({
+      title: node.name,
+      sub: node.online ? '在线 · 最近心跳 ' + ago : '离线 · 最近心跳 ' + ago,
+      nodes: [drawerKv([
+        ['状态', node.online ? '在线' : '离线'],
+        ['节点名', node.name],
+        ['最近心跳', lastSeen],
+        ['距今', ago]
+      ]), h('p', 'panel-sub', 'Hub 只保存节点名与心跳；节点侧的防护统计请到该节点自带控制台查看。')],
+      copyText: node.name
+    });
+  });
+
   // ------------------------------------------------------------------ 策略表操作
   $('policies-body').addEventListener('click', function (ev) {
     var btn = ev.target.closest ? ev.target.closest('button[data-idx]') : null;
-    if (!btn) return;
-    var idx = Number(btn.getAttribute('data-idx'));
-    var policy = state.view[idx];
-    if (!policy) return;
-    openConfirm(policy);
+    if (btn) {
+      var idx = Number(btn.getAttribute('data-idx'));
+      var target = state.view[idx];
+      if (target) openConfirm(target);
+      return;
+    }
+    // 点击行的其他区域 = 查看详情
+    var tr = ev.target.closest ? ev.target.closest('tr[data-policy]') : null;
+    if (!tr) return;
+    var p = state.view[Number(tr.getAttribute('data-policy'))];
+    if (p) openPolicyDrawer(p);
   });
+
+  function openPolicyDrawer(p) {
+    var info = reasonInfo(p.reason);
+    var nodes = (p.source_nodes || []).join('、') || '—';
+    var trust = Number(p.trust_score);
+    openDrawer({
+      title: fmtIp(p.ip),
+      sub: info.label + ' · 命中 ' + fmtInt(p.hit_count || 0) + ' 次',
+      nodes: [drawerKv([
+        ['IP', fmtIp(p.ip)],
+        ['地址族', Number(p.ip && p.ip.family) === 6 ? 'IPv6' : 'IPv4'],
+        ['原因', info.label],
+        ['命中次数', fmtInt(p.hit_count || 0)],
+        ['信誉分', isFinite(trust) ? fmtInt(trust) + ' / 1000' : '—'],
+        ['来源节点', nodes],
+        ['首次出现', p.first_seen_ns ? absTime(p.first_seen_ns) : '—'],
+        ['最近出现', p.last_seen_ns ? absTime(p.last_seen_ns) + '（' + relTime(p.last_seen_ns) + '）' : '—'],
+        ['TTL', p.ttl_s ? p.ttl_s + ' 秒' : '—']
+      ]), h('p', 'panel-sub', '在表格里点「解封」可以向所有节点下发解封。')],
+      copyText: fmtIp(p.ip)
+    });
+  }
 
   var lastFocus = null;
   function openConfirm(policy) {
@@ -1802,6 +2077,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
         state.policies = list;
       }),
       api('/audit/verify').then(function (v) { state.audit = v; }),
+      api('/rules').then(function (v) { state.rules = (v && v.rules) || null; }).catch(function () { state.rules = null; }),
       getHealth().then(function (v) { state.health = v; }).catch(function () { state.health = null; })
     ]).then(function () {
       state.lastOkAt = Date.now();
@@ -1812,6 +2088,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
       renderNodes();
       buildReasonOptions();
       renderPolicies();
+      renderRules();
       renderUpdated();
     }).catch(function (err) {
       if (err && err.message === 'UNAUTHORIZED') return;

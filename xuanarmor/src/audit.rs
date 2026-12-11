@@ -326,9 +326,9 @@ impl AuditBackend for FileAuditBackend {
             let mut opts = OpenOptions::new();
             opts.create(true).append(true);
             // 审计日志含操作者/来源 IP/详情，创建时收紧到 0600（仅 root 可读）。
+            // tokio::fs::OpenOptions 在 Unix 上直接提供 mode()
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt;
                 opts.mode(0o600);
             }
             let file = opts
