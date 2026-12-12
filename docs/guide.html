@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>用户手册 · XuanArmor 文档</title>
+<meta name="description" content="控制台导览、配置文件说明与日常操作。" />
+<meta name="color-scheme" content="dark light" />
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+<script>try{var t=localStorage.getItem('xa-docs-theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');}catch(e){}</script>
+<link rel="stylesheet" href="assets/docs.css" />
+</head>
+<body>
+<header class="site-head"><div class="head-inner">
+  <a class="brand" href="index.html"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.2 20 6v6.2c0 4.7-3.3 8.5-8 9.6-4.7-1.1-8-4.9-8-9.6V6l8-3.8Z" fill="url(#g1)" stroke="rgba(56,189,248,.55)" stroke-width="1"/><path d="M8.4 9.2 12 15.4l3.6-6.2" stroke="#04121C" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="g1" x1="4" y1="2" x2="20" y2="22"><stop stop-color="#7DD3FC"/><stop offset="1" stop-color="#0EA5E9"/></linearGradient></defs></svg><span>XuanArmor</span><span class="brand-sub">eBPF/XDP 主机级清洗盾</span></a>
+  <nav class="head-nav"><a href="index.html">概览</a><a href="quickstart.html">快速开始</a><a href="guide.html" class="active">用户手册</a><a href="deployment.html">部署</a><a href="operations.html">运维</a><a href="performance.html">性能调优</a></nav>
+  <button class="icon-btn" id="theme" type="button" aria-label="切换主题" title="切换深色 / 浅色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3.6"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg></button>
+  <a class="icon-btn" href="https://github.com/BlkSword/XuanArmor" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.4 9.4 0 0 1 5 0c1.9-1.29 2.74-1.02 2.74-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.85-2.34 4.7-4.57 4.94.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg></a>
+</div></header>
+<div class="shell">
+  <aside class="side"><div class="side-group"><div class="side-title">入门</div><a href="index.html">概览</a><a href="quickstart.html">快速开始</a><a href="guide.html" class="active" aria-current="page">用户手册</a></div><div class="side-group"><div class="side-title">运行</div><a href="deployment.html">部署</a><a href="operations.html">运维</a><a href="performance.html">性能调优</a><a href="mitigation.html">攻击期保护</a></div><div class="side-group"><div class="side-title">参考</div><a href="api.html">REST API</a><a href="boundaries.html">能力边界</a><a href="capacity.html">容量规划</a><a href="architecture.html">架构</a><a href="benchmark.html">基准测试</a><a href="faq.html">常见问题</a><a href="dev.html">本地开发</a></div></aside>
+  <main class="main">
+    <div class="crumb"><a href="index.html">文档</a> / 用户手册</div>
+    <h1 class="page-title">用户手册</h1>
+    <p class="page-desc">控制台导览、配置文件说明与日常操作。</p>
+    <nav class="toc" aria-label="本页目录"><div class="toc-title">本页目录</div><ol><li><a href="#目录">目录</a></li><li><a href="#1-产品概述">1. 产品概述</a></li><li><a href="#2-首次启动与登录">2. 首次启动与登录</a></li><li><a href="#3-控制台导览">3. 控制台导览</a></li><li><a href="#4-配置文件说明">4. 配置文件说明</a></li><li><a href="#5-cli-常用操作">5. CLI 常用操作</a></li><li><a href="#6-热加载与重启">6. 热加载与重启</a></li><li><a href="#7-数据持久化与备份">7. 数据持久化与备份</a></li><li><a href="#8-典型使用场景">8. 典型使用场景</a></li><li><a href="#9-告警与-prometheus">9. 告警与 Prometheus</a></li><li><a href="#10-常见问题与排查">10. 常见问题与排查</a></li></ol></nav>
+    <article class="article"><h1 id="xuanarmor-用户手册">XuanArmor 用户手册<a class="anchor" href="#xuanarmor-用户手册" aria-label="链接到此节">#</a></h1>
+<blockquote><p>适用版本：v0.5.0 阅读对象：已完成安装、需要日常运维与使用的安全/运维工程师。</p>
+<p>v0.5.0 新增：分片策略（<code>[xdp].fragment_policy</code>）、软封禁（<code>[rate_limit].block_mode</code>）、 按目的端口聚合限速默认开启、只读 Token（RBAC-lite）、审计哈希链校验、map 水位与启动内存预检。 能力边界与容量规划分别见 <a href="boundaries.html">capability-boundaries.md</a> 与 <a href="capacity.html">capacity-planning.md</a>。</p></blockquote>
+<hr />
+<h2 id="目录">目录<a class="anchor" href="#目录" aria-label="链接到此节">#</a></h2>
+<ul><li><a href="#1-产品概述">1. 产品概述</a></li><li><a href="#2-首次启动与登录">2. 首次启动与登录</a></li><li><a href="#3-控制台导览">3. 控制台导览</a></li><li><a href="#31-总览页">3.1 总览页</a></li><li><a href="#32-攻击事件">3.2 攻击事件</a></li><li><a href="#33-包日志">3.3 包日志</a></li><li><a href="#34-防护策略">3.4 防护策略</a></li><li><a href="#35-规则中心">3.5 规则中心</a></li><li><a href="#36-安全运营">3.6 安全运营</a></li><li><a href="#37-审计日志">3.7 审计日志</a></li><li><a href="#38-设置">3.8 设置</a></li><li><a href="#4-配置文件说明">4. 配置文件说明</a></li><li><a href="#5-cli-常用操作">5. CLI 常用操作</a></li><li><a href="#6-热加载与重启">6. 热加载与重启</a></li><li><a href="#7-数据持久化与备份">7. 数据持久化与备份</a></li><li><a href="#8-典型使用场景">8. 典型使用场景</a></li><li><a href="#9-告警与-prometheus">9. 告警与 Prometheus</a></li><li><a href="#10-常见问题与排查">10. 常见问题与排查</a></li></ul>
+<hr />
+<h2 id="1-产品概述">1. 产品概述<a class="anchor" href="#1-产品概述" aria-label="链接到此节">#</a></h2>
+<p>XuanArmor 是一款基于 eBPF/XDP 的主机级 L3-L4 网络清洗盾，运行在 Linux 内核的 XDP 钩子上，在恶意流量进入内核网络协议栈之前完成丢弃、挑战或放行。</p>
+<p>它适合以下场景：</p>
+<ul><li>防御 SYN Flood、UDP Flood、ICMP Flood、CC 等网络层攻击。</li><li>对入口流量做 per-IP 速率限制、端口 ACL、GeoIP/ASN 过滤、威胁情报联动。</li><li>通过中文 Web 控制台、CLI、TUI、REST API 实时观测与运维。</li><li>多节点场景下通过 <code>xuanarmor-hub</code> 共享黑名单与信誉。</li></ul>
+<blockquote><p><strong>定位</strong>：XuanArmor 是主机级清洗盾，无法突破物理带宽上限。T 级带宽耗尽型攻击需要上游云厂商黑洞/清洗配合。</p></blockquote>
+<hr />
+<h2 id="2-首次启动与登录">2. 首次启动与登录<a class="anchor" href="#2-首次启动与登录" aria-label="链接到此节">#</a></h2>
+<h3 id="2-1-启动服务">2.1 启动服务<a class="anchor" href="#2-1-启动服务" aria-label="链接到此节">#</a></h3>
+<p>安装完成后，使用 systemd 启动：</p>
+<pre class="code"><code class="lang-bash">sudo systemctl enable --now xuanarmor</code></pre>
+<p>或手动启动：</p>
+<pre class="code"><code class="lang-bash">sudo xuanarmor start --config /etc/xuanarmor/config.toml</code></pre>
+<h3 id="2-2-访问控制台">2.2 访问控制台<a class="anchor" href="#2-2-访问控制台" aria-label="链接到此节">#</a></h3>
+<p>默认监听 <code>0.0.0.0:8720</code>，浏览器访问：</p>
+<pre class="code"><code>http://&lt;服务器IP&gt;:8720/</code></pre>
+<h3 id="2-3-认证">2.3 认证<a class="anchor" href="#2-3-认证" aria-label="链接到此节">#</a></h3>
+<ul><li>若 <code>config.toml</code> 中未设置 <code>api_token</code>，进程会<strong>自动生成随机 Token</strong>（日志只打印前缀）， 外部访问仍必须携带 Token，<strong>不存在匿名外部访问模式</strong>。</li><li>若设置了 <code>api_token</code>，登录页需要输入 Token；所有 <code>/api/*</code>、<code>/metrics</code> 端点也需要在请求头携带 <code>Authorization: Bearer &lt;token&gt;</code>。</li><li>v0.5.0 起可设置 <code>readonly_token</code>：持有该 Token 的请求只允许 <code>GET</code>/<code>HEAD</code>/<code>OPTIONS</code>， 写操作返回 403；适合 Prometheus/只读大屏，不能用于控制台登录。</li><li>本机 CLI（来源 <code>127.0.0.1/::1</code>）自动跳过 Token 校验；修改 Token 后需重启服务生效。</li></ul>
+<p>Token 可通过以下方式重置：</p>
+<pre class="code"><code class="lang-bash">sudo xuanarmor reset-token</code></pre>
+<hr />
+<h2 id="3-控制台导览">3. 控制台导览<a class="anchor" href="#3-控制台导览" aria-label="链接到此节">#</a></h2>
+<p>控制台左侧为导航栏，右侧为主内容区。顶部显示系统状态（正常 / 警戒 / 危险）。</p>
+<h3 id="3-1-总览页">3.1 总览页<a class="anchor" href="#3-1-总览页" aria-label="链接到此节">#</a></h3>
+<p>总览页展示实时安全态势：</p>
+<ul><li><strong>核心指标卡片</strong>：总丢弃包数、DPS、PPS、黑名单拦截、速率限制拦截、SYN Flood 拦截、UDP/ICMP 拦截、GeoIP/L7/自适应拦截、高信誉 IP 数、可疑/恶意 IP 数。</li><li>卡片支持点击跳转：例如点击「黑名单拦截」跳到「规则中心」，点击「速率限制拦截」跳到「防护策略」。</li><li><strong>流量与拦截趋势图</strong>：支持 1 小时 / 6 小时 / 24 小时维度切换，展示 PPS、DPS、各类拦截原因的趋势曲线。</li><li><strong>协议分布</strong>、<strong>TOP 被攻击端口</strong>、<strong>TOP 攻击源</strong>：实时统计当前网络中的攻击画像。</li><li><strong>最近拦截事件</strong>：实时流展示最新被丢弃的包及其触发原因。</li></ul>
+<h3 id="3-2-攻击事件">3.2 攻击事件<a class="anchor" href="#3-2-攻击事件" aria-label="链接到此节">#</a></h3>
+<ul><li>展示历史攻击事件列表，支持按时间、IP、原因筛选。</li><li>点击攻击源 IP 可打开 <strong>IP 详情页</strong>，查看该 IP 的：</li><li>累计命中统计</li><li>最近包日志采样</li><li>该 IP 的时序曲线（PPS/DPS）</li><li>一键封禁/解封操作</li></ul>
+<h3 id="3-3-包日志">3.3 包日志<a class="anchor" href="#3-3-包日志" aria-label="链接到此节">#</a></h3>
+<p>v0.4.2 新增。</p>
+<ul><li>仅对 <strong>DROP 包</strong>按 <code>sample_rate</code> 采样，避免高流量下消耗过多资源。</li><li>列表展示：时间、源 IP、目的 IP、协议、目的端口、触发原因、Payload 十六进制预览。</li><li>支持按源 IP 过滤，辅助溯源与取证。</li></ul>
+<blockquote><p>默认采样率为 <code>1/10000</code>。若攻击流量极大且需要更详细样本，可适当调小；若控制台响应变慢，请调大采样率。</p></blockquote>
+<h3 id="3-4-防护策略">3.4 防护策略<a class="anchor" href="#3-4-防护策略" aria-label="链接到此节">#</a></h3>
+<p>统一配置全局模块开关与参数：</p>
+<ul><li>全局开关：速率限制、SYN Proxy、UDP Flood、ICMP Flood、L7 扫描、自适应阈值等。</li><li>速率限制参数：threshold、tick_ms、衰减因子、封禁时长。</li><li>自适应阈值参数：触发次数、窗口、封禁时长。</li><li>防护项目：按协议 + 端口 + 目标 IP 分组配置策略（v0.4.6 起 PASS/DROP 在数据面生效，DEFEND 复用全局防御模块）。</li></ul>
+<p>修改后实时保存到运行时配置。</p>
+<h3 id="3-5-规则中心">3.5 规则中心<a class="anchor" href="#3-5-规则中心" aria-label="链接到此节">#</a></h3>
+<p>集中管理静态与动态规则：</p>
+<ul><li><strong>端口 / 协议 ACL</strong>：对 tcp/udp/icmp/icmpv6/any 按端口或端口范围设置 allow/drop。</li><li><strong>L7 指纹</strong>：对 TCP 首包载荷做字节匹配，命中即 DROP。</li><li><strong>GeoIP 配置</strong>：加载自定义国家/ASN CSV 后，按国家代码或 ASN 放行/封禁。</li><li><strong>威胁情报 Feeds</strong>：配置自定义 feed URL，定时同步已知恶意 IP 并自动拦截。</li></ul>
+<h3 id="3-6-安全运营">3.6 安全运营<a class="anchor" href="#3-6-安全运营" aria-label="链接到此节">#</a></h3>
+<ul><li><strong>IP 封禁 / 解封</strong>：输入 IP 与封禁时长（0 表示永久），实时写入动态黑名单。</li><li><strong>放行 CIDR</strong>：将可信网段加入白名单，永不被拦截。</li><li>所有操作会写入审计日志。</li></ul>
+<h3 id="3-7-审计日志">3.7 审计日志<a class="anchor" href="#3-7-审计日志" aria-label="链接到此节">#</a></h3>
+<ul><li>记录 CLI/API/Web 的关键操作（封禁、解封、配置修改、登录、启动/停止等）。</li><li>支持关键字、IP、动作、时间范围筛选。</li><li>提供 SSE 实时流：<code>GET /api/audit/stream</code>。</li></ul>
+<h3 id="3-8-设置">3.8 设置<a class="anchor" href="#3-8-设置" aria-label="链接到此节">#</a></h3>
+<ul><li>查看运行版本、进程启动时间、配置路径。</li><li>管理 <code>api_token</code>：显示/复制/重置。</li><li>切换主题（浅色 / 深色）。</li><li>手动触发「从配置文件重新加载」。</li></ul>
+<hr />
+<h2 id="4-配置文件说明">4. 配置文件说明<a class="anchor" href="#4-配置文件说明" aria-label="链接到此节">#</a></h2>
+<p>默认配置文件路径：<code>/etc/xuanarmor/config.toml</code>。完整示例见 <code>packaging/config.example.toml</code>。</p>
+<h3 id="4-1-基础配置">4.1 基础配置<a class="anchor" href="#4-1-基础配置" aria-label="链接到此节">#</a></h3>
+<div class="table-wrap"><table class="md-table"><thead><tr><th>配置项</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>interface</code></td><td>挂载 XDP 的网卡名</td><td><code>"eth0"</code></td></tr><tr><td><code>log_level</code></td><td>日志级别：<code>trace/debug/info/warn/error</code></td><td><code>"info"</code></td></tr><tr><td><code>log_json</code></td><td>是否输出 JSON 格式日志</td><td><code>false</code></td></tr><tr><td><code>ebpf_log_enabled</code></td><td>是否启用 eBPF 内核调试日志</td><td><code>false</code></td></tr><tr><td><code>udp_flood_enabled</code></td><td>是否启用 UDP Flood 检测</td><td><code>false</code></td></tr><tr><td><code>icmp_flood_enabled</code></td><td>是否启用 ICMP/ICMPv6 Flood 检测</td><td><code>false</code></td></tr><tr><td><code>web_bind</code></td><td>Web/API 监听地址</td><td><code>"0.0.0.0:8720"</code></td></tr><tr><td><code>api_token</code></td><td>读写访问 Token；未设置时进程自动生成随机 Token（不存在匿名外部模式）</td><td><code>"changeme"</code></td></tr><tr><td><code>readonly_token</code></td><td>只读 Token（v0.5.0）：仅允许 GET/HEAD/OPTIONS，写操作 403</td><td><code>"readonly-changeme"</code></td></tr><tr><td><code>store_path</code></td><td>动态规则 redb 持久化路径</td><td><code>"/var/lib/xuanarmor/rules.redb"</code></td></tr><tr><td><code>timeseries_retention_days</code></td><td>时序指标保留天数</td><td><code>30</code></td></tr></tbody></table></div>
+<h3 id="4-2-告警配置">4.2 告警配置<a class="anchor" href="#4-2-告警配置" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">alert_webhook_type = "generic"   # generic / slack / dingtalk / wecom
+alert_threshold_dps = 1000
+alert_cooldown_s = 60</code></pre>
+<h3 id="4-3-审计日志">4.3 审计日志<a class="anchor" href="#4-3-审计日志" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[audit]
+enabled = false
+path = "/var/log/xuanarmor/audit.log"
+max_size_mb = 100</code></pre>
+<h3 id="4-4-黑白名单">4.4 黑白名单<a class="anchor" href="#4-4-黑白名单" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">whitelist = ["127.0.0.1/32", "10.0.0.0/8"]
+blacklist = ["192.0.2.1"]</code></pre>
+<h3 id="4-5-速率限制">4.5 速率限制<a class="anchor" href="#4-5-速率限制" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[rate_limit]
+enabled = true
+threshold = 2000         # 每个 tick 的突发信用（默认约对应 2500pps/单 IP 持续速率）
+tick_ms = 100            # 计数窗口
+decay_num = 7
+decay_den = 8            # 指数衰减因子 7/8
+block_duration_s = 120   # 触发后封禁时长（adaptive 会加长）
+dport_grouping = false   # true=按 源IP+目的端口 分组计数
+block_mode = "hard"      # hard=写黑名单（默认）；soft=只丢包不拉黑（NAT 出口推荐，v0.5.0）</code></pre>
+<h3 id="4-6-syn-cookie-代理">4.6 SYN Cookie 代理<a class="anchor" href="#4-6-syn-cookie-代理" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[syn_proxy]
+enabled = false</code></pre>
+<blockquote><p>仅支持 IPv4 TCP。<strong>降级式挑战</strong>：正常连接始终直通内核（零影响）；源 IP 触发 SYN Flood 阈值后进入 Cookie 挑战模式——SYN 被改写为 SYN-ACK Cookie 挑战包，伪造源无法通过验证、在 XDP 层被清洗；合法客户端响应 Cookie 后自动解除挑战，重试连接即恢复正常。</p></blockquote>
+<h3 id="4-7-l7-扫描">4.7 L7 扫描<a class="anchor" href="#4-7-l7-扫描" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[l7_scan]
+enabled = false
+patterns = [{ pattern = "ATTACKER" }]</code></pre>
+<blockquote><p>仅检查 TCP 首包，不支持分段重组，不防御 HTTP Flood / CC / 慢速攻击。</p></blockquote>
+<h3 id="4-8-自适应阈值">4.8 自适应阈值<a class="anchor" href="#4-8-自适应阈值" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[adaptive]
+enabled = true
+threshold = 10      # window_s 内触发多少次后自动封禁
+window_s = 5
+block_duration_s = 300</code></pre>
+<h3 id="4-9-geoip">4.9 GeoIP<a class="anchor" href="#4-9-geoip" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[geoip]
+enabled = false
+country_blocks_csv = "/etc/xuanarmor/geoip_country.csv"
+block_countries = ["XX"]
+default_action = "pass"</code></pre>
+<h3 id="4-10-威胁情报">4.10 威胁情报<a class="anchor" href="#4-10-威胁情报" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[threat_intel]
+enabled = false
+
+[[threat_intel.feeds]]
+name = "abuseipdb"
+url = "https://api.abuseipdb.com/api/v2/blacklist"
+interval_s = 3600
+action = "drop"
+confidence = 80</code></pre>
+<h3 id="4-11-包日志采样v0-4-2">4.11 包日志采样（v0.4.2）<a class="anchor" href="#4-11-包日志采样v0-4-2" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[packet_log]
+enabled = true
+sample_rate = 10000       # 1/10000 采样
+memory_max_entries = 50000
+payload_hex = true</code></pre>
+<ul><li><code>sample_rate</code>：数值越大采样越少，建议生产环境保持 <code>10000</code> 以上。</li><li><code>memory_max_entries</code>：内存中保留的最大条目数，超出后按 FIFO 淘汰。</li><li>仅对 DROP 包采样，PASS 包不记录。</li></ul>
+<h3 id="4-12-分布式-hubv0-4-2">4.12 分布式 Hub（v0.4.2）<a class="anchor" href="#4-12-分布式-hubv0-4-2" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[hub]
+enabled = true
+urls = ["https://hub.example.com:9930"]
+node_name = "web-tier-01"
+token = "change-me-to-a-long-random-string"
+sync_pull_interval_s = 10
+sync_push_interval_s = 5
+push_min_hit_count = 10
+sync_rules_enabled = false</code></pre>
+<h3 id="4-13-v0-5-0-新增配置">4.13 v0.5.0 新增配置<a class="anchor" href="#4-13-v0-5-0-新增配置" aria-label="链接到此节">#</a></h3>
+<p><strong>分片策略</strong>（非首片 IPv4 分片；v0.4.x 会跳过全部 L4 模块，可被伪造源绕过）：</p>
+<pre class="code"><code class="lang-toml">[xdp]
+mode = "auto"
+fragment_policy = "rate_limit"   # rate_limit（默认，按协议聚合限速）| drop | pass</code></pre>
+<blockquote><p><code>rate_limit</code> 依赖 <code>[port_rate_limit].enabled = true</code>；若关闭端口聚合限速，分片等同 <code>pass</code>。</p></blockquote>
+<p><strong>按目的端口聚合限速</strong>（v0.5.0 起默认开启，防伪造源 IP 绕过 per-IP 计数）：</p>
+<pre class="code"><code class="lang-toml">[port_rate_limit]
+enabled = true
+threshold = 2000     # 每个 tick 单端口额度（固定窗口，默认 ≈ 单端口 20000pps）
+tick_ms = 100</code></pre>
+<p><strong>软封禁模式</strong>（NAT 出口 / 共享代理 IP 场景）：</p>
+<pre class="code"><code class="lang-toml">[rate_limit]
+block_mode = "soft"  # 只丢弃超限包、不写黑名单，流量回落自动恢复</code></pre>
+<p><strong>只读 Token</strong>（监控抓取 / 只读大屏）：</p>
+<pre class="code"><code class="lang-toml">readonly_token = "readonly-changeme"   # 仅 GET/HEAD/OPTIONS；写操作 403</code></pre>
+<p><strong>启动内存预检</strong>：</p>
+<pre class="code"><code class="lang-toml">[limits]
+min_memory_mb = 512      # 低于该值告警
+refuse_memory_mb = 256   # 低于该值拒绝启动（XUANARMOR_ALLOW_LOW_MEMORY=1 可强制，不推荐）</code></pre>
+<hr />
+<h2 id="5-cli-常用操作">5. CLI 常用操作<a class="anchor" href="#5-cli-常用操作" aria-label="链接到此节">#</a></h2>
+<pre class="code"><code class="lang-bash"># 查看状态
+xuanarmor status
+
+# 实时封禁 IP（300 秒）
+xuanarmor block 192.0.2.1 --duration 300
+
+# 永久封禁
+xuanarmor block 192.0.2.1
+
+# 解封
+xuanarmor unblock 192.0.2.1
+
+# 重新加载配置文件
+xuanarmor reload
+
+# 校验配置
+xuanarmor check --config /etc/xuanarmor/config.toml
+
+# 启动 TUI 仪表盘
+xuanarmor tui
+
+# 重置控制台 Token
+xuanarmor reset-token
+
+# 远程操作
+xuanarmor status --endpoint http://xuanarmor-host:8720
+xuanarmor block 192.0.2.1 --endpoint http://xuanarmor-host:8720</code></pre>
+<hr />
+<h2 id="6-热加载与重启">6. 热加载与重启<a class="anchor" href="#6-热加载与重启" aria-label="链接到此节">#</a></h2>
+<p>修改 <code>/etc/xuanarmor/config.toml</code> 后，无需重启：</p>
+<pre class="code"><code class="lang-bash">sudo systemctl reload xuanarmor
+# 或
+sudo kill -HUP $(pidof xuanarmor)</code></pre>
+<blockquote><p>注意：部分配置（如 <code>interface</code>、<code>web_bind</code>、<code>store_path</code>）仅在进程启动时生效，热加载不会切换网卡或监听地址。</p></blockquote>
+<hr />
+<h2 id="7-数据持久化与备份">7. 数据持久化与备份<a class="anchor" href="#7-数据持久化与备份" aria-label="链接到此节">#</a></h2>
+<p>XuanArmor 持久化以下数据到本地磁盘：</p>
+<div class="table-wrap"><table class="md-table"><thead><tr><th>文件</th><th>路径</th><th>说明</th></tr></thead><tbody><tr><td>动态规则库</td><td><code>/var/lib/xuanarmor/rules.redb</code></td><td>黑名单、白名单、ACL、L7 指纹、威胁情报命中等</td></tr><tr><td>时序指标库</td><td><code>/var/lib/xuanarmor/timeseries.redb</code></td><td>分钟级 PPS/DPS/拦截趋势，保留 <code>timeseries_retention_days</code> 天</td></tr><tr><td>审计日志</td><td><code>/var/log/xuanarmor/audit.log</code></td><td>操作审计 JSON Lines（可选开启）</td></tr><tr><td>配置文件</td><td><code>/etc/xuanarmor/config.toml</code></td><td>静态配置</td></tr></tbody></table></div>
+<h3 id="备份">备份<a class="anchor" href="#备份" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-bash">sudo tar czf xuanarmor-backup.tar.gz /etc/xuanarmor /var/lib/xuanarmor /var/log/xuanarmor</code></pre>
+<h3 id="恢复">恢复<a class="anchor" href="#恢复" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-bash">sudo systemctl stop xuanarmor
+sudo tar xzf xuanarmor-backup.tar.gz -C /
+sudo systemctl start xuanarmor</code></pre>
+<blockquote><p>手动删除 <code>/var/lib/xuanarmor/*.redb</code> 会导致历史规则/时序清空，重启后重新积累。</p></blockquote>
+<hr />
+<h2 id="8-典型使用场景">8. 典型使用场景<a class="anchor" href="#8-典型使用场景" aria-label="链接到此节">#</a></h2>
+<h3 id="8-1-发现攻击源并封禁">8.1 发现攻击源并封禁<a class="anchor" href="#8-1-发现攻击源并封禁" aria-label="链接到此节">#</a></h3>
+<ol><li>在「总览」页查看 TOP 攻击源。</li><li>点击 IP 进入「IP 详情页」，查看其命中原因与时序曲线。</li><li>点击「封禁此 IP」，设置封禁时长。</li></ol>
+<p>或直接使用 CLI：</p>
+<pre class="code"><code class="lang-bash">xuanarmor block 192.0.2.1 --duration 3600</code></pre>
+<h3 id="8-2-分析被丢弃的包">8.2 分析被丢弃的包<a class="anchor" href="#8-2-分析被丢弃的包" aria-label="链接到此节">#</a></h3>
+<ol><li>启用 <code>[packet_log]</code> 并设置合理采样率。</li><li>进入「包日志」页，按源 IP 过滤。</li><li>查看触发原因与 Payload 预览，辅助判断攻击类型。</li></ol>
+<h3 id="8-3-抵御-syn-flood">8.3 抵御 SYN Flood<a class="anchor" href="#8-3-抵御-syn-flood" aria-label="链接到此节">#</a></h3>
+<pre class="code"><code class="lang-toml">[syn_proxy]
+enabled = true</code></pre>
+<p>然后热加载：</p>
+<pre class="code"><code class="lang-bash">xuanarmor reload</code></pre>
+<h3 id="8-4-按国家封禁流量">8.4 按国家封禁流量<a class="anchor" href="#8-4-按国家封禁流量" aria-label="链接到此节">#</a></h3>
+<p>准备 CSV：</p>
+<pre class="code"><code class="lang-csv">network,country
+192.0.2.0/24,XX</code></pre>
+<p>配置：</p>
+<pre class="code"><code class="lang-toml">[geoip]
+enabled = true
+country_blocks_csv = "/etc/xuanarmor/geoip_country.csv"
+block_countries = ["XX"]</code></pre>
+<p>在控制台「规则中心」→「GeoIP 配置」中点击「重新加载 CSV」。</p>
+<hr />
+<h2 id="9-告警与-prometheus">9. 告警与 Prometheus<a class="anchor" href="#9-告警与-prometheus" aria-label="链接到此节">#</a></h2>
+<h3 id="9-1-webhook-告警">9.1 Webhook 告警<a class="anchor" href="#9-1-webhook-告警" aria-label="链接到此节">#</a></h3>
+<p>配置 <code>alert_webhook_url</code> 后，当 DPS 超过 <code>alert_threshold_dps</code> 且超过冷却时间时，会推送 JSON：</p>
+<pre class="code"><code class="lang-json">{
+  "event": "alert",
+  "dps": 1500,
+  "threshold": 1000,
+  "timestamp": "2026-07-14T13:00:00Z"
+}</code></pre>
+<h3 id="9-2-prometheus-指标">9.2 Prometheus 指标<a class="anchor" href="#9-2-prometheus-指标" aria-label="链接到此节">#</a></h3>
+<p>访问：</p>
+<pre class="code"><code>http://&lt;host&gt;:8720/metrics</code></pre>
+<p>主要指标：</p>
+<ul><li><code>xuanarmor_dropped_total</code></li><li><code>xuanarmor_passed_total</code></li><li><code>xuanarmor_blacklist_blocked_total</code></li><li><code>xuanarmor_rate_limited_total</code></li><li><code>xuanarmor_geoip_blocked_total</code></li><li><code>xuanarmor_syn_flood_blocked_total</code></li><li><code>xuanarmor_udp_flood_blocked_total</code></li><li><code>xuanarmor_icmp_flood_blocked_total</code></li><li>v0.5.0 新增：<code>xuanarmor_map_usage_ratio{name}</code>、<code>xuanarmor_fragment_blocked_total{policy}</code>、 <code>xuanarmor_port_rate_blocked_total</code></li></ul>
+<p>map 水位的 JSON 视图：<code>GET /api/map-usage</code>；Prometheus 告警规则示例见 <a href="operations.html">operations.md</a>。</p>
+<hr />
+<h2 id="10-常见问题与排查">10. 常见问题与排查<a class="anchor" href="#10-常见问题与排查" aria-label="链接到此节">#</a></h2>
+<div class="table-wrap"><table class="md-table"><thead><tr><th>现象</th><th>可能原因</th><th>排查方法</th></tr></thead><tbody><tr><td>服务无法启动</td><td>内核版本不足 / 未启用 BTF / 权限不足</td><td><code>uname -r</code>、<code>ls /sys/kernel/btf/vmlinux</code>、检查 capabilities</td></tr><tr><td>XDP 挂载失败</td><td>网卡不支持 native XDP</td><td>查看日志，默认会自动回退到 generic 模式</td></tr><tr><td>Dashboard 无法访问</td><td>防火墙/安全组未放行 8720</td><td>`ss -tlnp \</td><td>grep 8720`、检查云厂商安全组</td></tr><tr><td>流量未被拦截</td><td>源 IP 在白名单 / 规则未启用</td><td>检查 <code>whitelist</code>、确认对应模块开关已启用</td></tr><tr><td>包日志为空</td><td>未启用 packet_log / 采样率过高 / 无 DROP 流量</td><td>检查 <code>[packet_log]</code>、确认有攻击流量</td></tr><tr><td>时序图空白</td><td>进程重启后数据清空 / 保留期已过</td><td>检查 <code>/var/lib/xuanarmor/timeseries.redb</code> 是否存在</td></tr><tr><td>节点策略未同步</td><td>Hub 不可达 / Token 错误 / <code>node_name</code> 冲突</td><td>查看 <code>/api/hub/status</code>、检查节点名唯一性</td></tr></tbody></table></div>
+<p>更多架构、开发、部署细节请参考：</p>
+<ul><li><a href="architecture.html">architecture.md</a> — 系统架构与数据包旅程</li><li><a href="boundaries.html">capability-boundaries.md</a> — 能力边界与不承诺项（必读）</li><li><a href="capacity.html">capacity-planning.md</a> — 容量规划与实测数据</li><li><a href="deployment.html">deployment.md</a> — 二进制、systemd、容器、K8s 部署</li><li><a href="operations.html">operations.md</a> — 升级回滚、认证、审计链、map 告警与故障排查</li><li><a href="api.html">api.md</a> — REST API 完整参考</li></ul></article>
+    <footer class="foot"><span>XuanArmor 0.5.9</span>
+      <a href="https://github.com/BlkSword/XuanArmor" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/BlkSword/XuanArmor/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新日志</a>
+      <a href="https://github.com/BlkSword/XuanArmor/issues" target="_blank" rel="noopener noreferrer">反馈问题</a></footer>
+  </main>
+</div>
+<script>(function(){var b=document.getElementById('theme');b&&b.addEventListener('click',function(){var c=document.documentElement.getAttribute('data-theme')==='light'?'dark':'light';document.documentElement.setAttribute('data-theme',c);try{localStorage.setItem('xa-docs-theme',c);}catch(e){}});})();</script>
+</body>
+</html>

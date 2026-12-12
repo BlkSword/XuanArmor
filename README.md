@@ -120,6 +120,12 @@ token：KPI（共享策略 / 接入节点 / 在线节点 / 审计链状态）、
 
 ![Hub 控制台](docs/screenshots/hub-dashboard.png)
 
+## 文档站
+
+> 可视化文档（与仓库同源，GitHub Pages 源）：入口 `docs/index.html`。
+> 仓库开启 **Settings → Pages → Source: GitHub Actions** 后，推送 `docs/` 会自动发布成静态站点
+> （含快速开始、用户手册、部署、运维、性能调优、攻击期保护、API、能力边界、FAQ）。
+
 ## 目录
 
 - [快速开始（一键部署）](#快速开始一键部署)
