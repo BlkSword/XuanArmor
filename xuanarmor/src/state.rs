@@ -115,11 +115,15 @@ impl Stats {
             total_packets: base.total_packets.saturating_add(cur(&self.total_packets)),
             total_passed: base.total_passed.saturating_add(cur(&self.total_passed)),
             total_dropped: base.total_dropped.saturating_add(cur(&self.total_dropped)),
-            xdp_tx_challenged: base.xdp_tx_challenged.saturating_add(cur(&self.xdp_tx_challenged)),
+            xdp_tx_challenged: base
+                .xdp_tx_challenged
+                .saturating_add(cur(&self.xdp_tx_challenged)),
             control_plane_passed: base
                 .control_plane_passed
                 .saturating_add(cur(&self.control_plane_passed)),
-            blacklist_blocked: base.blacklist_blocked.saturating_add(cur(&self.blacklist_blocked)),
+            blacklist_blocked: base
+                .blacklist_blocked
+                .saturating_add(cur(&self.blacklist_blocked)),
             rate_limited: base.rate_limited.saturating_add(cur(&self.rate_limited)),
             syn_flood_blocked: base
                 .syn_flood_blocked
@@ -146,7 +150,9 @@ impl Stats {
                 .saturating_add(cur(&self.fragment_blocked)),
             tcp_rst_sent: base.tcp_rst_sent.saturating_add(cur(&self.tcp_rst_sent)),
             tcp_rst_fail: base.tcp_rst_fail.saturating_add(cur(&self.tcp_rst_fail)),
-            tcp_rst_attempt: base.tcp_rst_attempt.saturating_add(cur(&self.tcp_rst_attempt)),
+            tcp_rst_attempt: base
+                .tcp_rst_attempt
+                .saturating_add(cur(&self.tcp_rst_attempt)),
             tcp_dropped: base.tcp_dropped.saturating_add(cur(&self.tcp_dropped)),
             udp_dropped: base.udp_dropped.saturating_add(cur(&self.udp_dropped)),
             icmp_dropped: base.icmp_dropped.saturating_add(cur(&self.icmp_dropped)),

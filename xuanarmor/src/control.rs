@@ -678,7 +678,8 @@ impl ControlState {
         // block_mode 可能与本 patch 里的其它字段一起改：无论 adaptive 是否在本次 patch 中，
         // 都要把 soft 模式同步给自适应引擎。
         if let Some(adaptive) = &self.adaptive {
-            adaptive.set_soft_rate_limit(snapshot.rate_limit_block_mode.eq_ignore_ascii_case("soft"));
+            adaptive
+                .set_soft_rate_limit(snapshot.rate_limit_block_mode.eq_ignore_ascii_case("soft"));
         }
 
         let mut guard = self.ebpf.lock().await;

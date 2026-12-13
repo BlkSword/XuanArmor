@@ -453,7 +453,10 @@ impl RuleStore {
         .context("store task panicked")?
     }
 
-    pub async fn save_stats_totals(&self, totals: &crate::state::PersistedTotals) -> anyhow::Result<()> {
+    pub async fn save_stats_totals(
+        &self,
+        totals: &crate::state::PersistedTotals,
+    ) -> anyhow::Result<()> {
         let db = self.db.clone();
         let value = serde_json::to_vec(totals)?;
         tokio::task::spawn_blocking(move || {

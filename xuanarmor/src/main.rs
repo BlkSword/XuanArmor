@@ -429,9 +429,8 @@ async fn start(config_path: &str) -> anyhow::Result<()> {
             .web_bind
             .clone()
             .unwrap_or_else(|| format!("0.0.0.0:{}", config.web_port));
-        let loopback = bind.starts_with("127.")
-            || bind.starts_with("localhost")
-            || bind.starts_with("[::1]");
+        let loopback =
+            bind.starts_with("127.") || bind.starts_with("localhost") || bind.starts_with("[::1]");
         if !loopback {
             warn!(
                 "控制台/API 监听在 {bind}（非回环）——请用安全组/VPN 限制来源，或前置反向代理做 TLS；\
@@ -1690,7 +1689,7 @@ async fn sync_global_stats(ebpf: Arc<tokio::sync::Mutex<Ebpf>>, stats: Arc<crate
                         acc.fragment_blocked += v.fragment_blocked;
                         acc.port_rate_blocked += v.port_rate_blocked;
                         acc.xdp_tx_challenged += v.xdp_tx_challenged;
-    acc.control_plane_passed += v.control_plane_passed;
+                        acc.control_plane_passed += v.control_plane_passed;
                     }
                     tracing::debug!(
                         "sync_global_stats total_packets={} total_dropped={} blacklist_blocked={} geoip_blocked={} rst_sent={} rst_fail={} rst_attempt={}",
