@@ -27,35 +27,30 @@ fn bump_blacklist_hit_gen() {
 /// 返回原因而不是 bool，是为了让 DropEvent 能带上 origin_rule，
 /// 控制台归因时不被“被黑名单丢”这一层覆盖（v0.5.9）。
 pub fn is_blacklisted(src: &IpKey, now_ns: u64) -> Option<u8> {
-    match unsafe { BLACKLIST.get(src) } {
-        Some(entry) => {
-            // BLOCK_PERMANENT 表示永久封禁
-            if entry.blocked_until_ns == BLOCK_PERMANENT || entry.blocked_until_ns > now_ns {
-                // 命中黑名单时按 1/16 采样写 hit_count，攻击期避免每包写 BLACKLIST。
-                // 采样命中时一次性补 16，近似保持计数；Top 攻击源由主流程维护。
-                let mut due = true;
-                let mut sampled = false;
-                unsafe {
-                    if let Some(stats) = GLOBAL_STATS.get_ptr_mut(0) {
-                        sampled = true;
-                        (*stats).blacklist_hit_sample =
-                            (*stats).blacklist_hit_sample.wrapping_add(1);
-                        due = (*stats).blacklist_hit_sample & 0xf == 0;
-                    }
-                }
-                if due {
-                    let mut updated = *entry;
-                    updated.hit_count =
-                        updated
-                            .hit_count
-                            .saturating_add(if sampled { 16 } else { 1 });
-                    let _ = BLACKLIST.insert(src, &updated, 0);
-                    bump_blacklist_hit_gen();
-                }
-                return Some(entry.block_reason);
+    // 用 ? 直接短路：未命中立即返回 None（clippy::question_mark）
+    let entry = unsafe { BLACKLIST.get(src) }?;
+    // BLOCK_PERMANENT 表示永久封禁
+    if entry.blocked_until_ns == BLOCK_PERMANENT || entry.blocked_until_ns > now_ns {
+        // 命中黑名单时按 1/16 采样写 hit_count，攻击期避免每包写 BLACKLIST。
+        // 采样命中时一次性补 16，近似保持计数；Top 攻击源由主流程维护。
+        let mut due = true;
+        let mut sampled = false;
+        unsafe {
+            if let Some(stats) = GLOBAL_STATS.get_ptr_mut(0) {
+                sampled = true;
+                (*stats).blacklist_hit_sample = (*stats).blacklist_hit_sample.wrapping_add(1);
+                due = (*stats).blacklist_hit_sample & 0xf == 0;
             }
         }
-        None => return None,
+        if due {
+            let mut updated = *entry;
+            updated.hit_count = updated
+                .hit_count
+                .saturating_add(if sampled { 16 } else { 1 });
+            let _ = BLACKLIST.insert(src, &updated, 0);
+            bump_blacklist_hit_gen();
+        }
+        return Some(entry.block_reason);
     }
 
     // 已过期，从黑名单中移除；同时将 Trust Score 重置为默认中性值
