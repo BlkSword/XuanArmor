@@ -2,6 +2,11 @@ name: Diag
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'diag-trigger.txt'
+      - '.github/workflows/diag.yml'
 
 permissions:
   contents: write
